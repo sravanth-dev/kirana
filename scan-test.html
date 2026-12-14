@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kirana scan test</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 18px/1.4 system-ui, sans-serif; background: #fff; color: #000; }
+  header, section { padding: 8px 12px; }
+  h1 { font-size: 22px; margin: 0; }
+  video { width: 100%; max-height: 40vh; background: #000; display: block; object-fit: cover; }
+  button { min-height: 56px; font-size: 20px; padding: 0 16px; border: 2px solid #000; background: #fff; color: #000; border-radius: 6px; }
+  #start { width: 100%; min-height: 96px; font-size: 28px; background: #0a5; color: #fff; border-color: #0a5; }
+  #start.waiting { background: #c60; border-color: #c60; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  dl { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; margin: 0; }
+  dt { font-weight: 600; }
+  dd { margin: 0; word-break: break-word; }
+  #codes { list-style: none; padding: 0; margin: 0; }
+  #codes li { padding: 6px 0; border-bottom: 1px solid #ccc; font-size: 20px; }
+  #codes li small { color: #333; }
+  #err { color: #b00; font-weight: 600; }
+  #tap { font-size: 24px; font-weight: 700; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Scan test</h1>
+  <div id="err"></div>
+</header>
+<video id="video" playsinline muted></video>
+<section>
+  <button id="start" type="button">Start: tap, then show a code</button>
+  <p id="tap">Tap-to-beep: –</p>
+  <div class="row">
+    <button id="camera" type="button">Camera on</button>
+    <label><input type="checkbox" id="lowres"> 640×480</label>
+    <label><input type="checkbox" id="poly"> Force polyfill</label>
+  </div>
+</section>
+<section>
+  <dl>
+    <dt>Chrome</dt><dd id="chrome">–</dd>
+    <dt>Detector</dt><dd id="source">–</dd>
+    <dt>Formats</dt><dd id="formats">–</dd>
+    <dt>Requested</dt><dd id="requested">–</dd>
+    <dt>Delivered</dt><dd id="delivered">–</dd>
+    <dt>detect() avg</dt><dd id="avg">–</dd>
+    <dt>Detections/s</dt><dd id="rate">–</dd>
+  </dl>
+</section>
+<section>
+  <h2 style="font-size:20px;margin:4px 0">Codes seen</h2>
+  <ul id="codes"></ul>
+</section>
+<script type="module">
+import { getDetectorClass } from './js/detector.js';
+
+const $ = (id) => document.getElementById(id);
+const video = $('video');
+const INTERVAL = 200; // about 5 detections a second
+let detector = null;
+let stream = null;
+let running = false;
+let timer = 0;
+let busy = false;
+let detectTotal = 0, detectCount = 0, windowStart = 0, windowCount = 0;
+let tapAt = 0;
+const lastSeen = new Map();
+let audio = null;
+
+const m = navigator.userAgent.match(/Chrom(?:e|ium)\/([\d.]+)/);
+$('chrome').textContent = m ? m[1] : navigator.userAgent;
+
+function beep() {
+  try {
+    if (!audio) audio = new (window.AudioContext || window.webkitAudioContext)();
+    const o = audio.createOscillator(), g = audio.createGain();
+    o.frequency.value = 1500; g.gain.value = 0.2;
+    o.connect(g); g.connect(audio.destination);
+    o.start(); o.stop(audio.currentTime + 0.08);
+  } catch (e) { /* no audio */ }
+  if (navigator.vibrate) navigator.vibrate(60);
+}
+
+async function setupDetector() {
+  const { Detector, source } = await getDetectorClass($('poly').checked);
+  const formats = await Detector.getSupportedFormats();
+  detector = new Detector({ formats });
+  $('source').textContent = source;
+  $('formats').textContent = formats.join(', ');
+}
+
+async function startCamera() {
+  stopCamera();
+  const low = $('lowres').checked;
+  const w = low ? 640 : 1280, h = low ? 480 : 720;
+  $('requested').textContent = w + '×' + h;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      audio: false,
+      video: { facingMode: { ideal: 'environment' }, width: { ideal: w }, height: { ideal: h } },
+    });
+  } catch (e) {
+    $('err').textContent = 'Camera: ' + e.name + ' ' + e.message;
+    return;
+  }
+  video.srcObject = stream;
+  await video.play().catch(() => {});
+  const s = stream.getVideoTracks()[0].getSettings();
+  $('delivered').textContent = (video.videoWidth || s.width) + '×' + (video.videoHeight || s.height) +
+    (s.frameRate ? ' @ ' + Math.round(s.frameRate) + ' fps' : '');
+  $('camera').textContent = 'Camera off';
+  running = true;
+  windowStart = performance.now(); windowCount = 0;
+  schedule(0);
+}
+
+function stopCamera() {
+  running = false;
+  clearTimeout(timer);
+  if (stream) stream.getTracks().forEach((t) => t.stop());
+  stream = null;
+  video.srcObject = null;
+  $('camera').textContent = 'Camera on';
+}
+
+function schedule(delay) {
+  clearTimeout(timer);
+  if (running) timer = setTimeout(tick, delay);
+}
+
+// One detection at a time: the next one is scheduled only after this one finishes.
+async function tick() {
+  if (!running || busy || !detector || video.readyState < 2) { schedule(INTERVAL); return; }
+  busy = true;
+  const t0 = performance.now();
+  let found = [];
+  try { found = await detector.detect(video); } catch (e) { $('err').textContent = 'detect: ' + e.message; }
+  const t1 = performance.now();
+  busy = false;
+  detectTotal += t1 - t0; detectCount++; windowCount++;
+  $('avg').textContent = Math.round(detectTotal / detectCount) + ' ms over ' + detectCount;
+  if (t1 - windowStart > 2000) {
+    $('rate').textContent = (windowCount * 1000 / (t1 - windowStart)).toFixed(1);
+    windowStart = t1; windowCount = 0;
+  }
+  const now = Date.now();
+  for (const b of found) {
+    const prev = lastSeen.get(b.rawValue);
+    lastSeen.set(b.rawValue, now);
+    if (prev && now - prev < 1000) continue; // still in view: count once
+    beep();
+    const li = document.createElement('li');
+    li.innerHTML = '<b></b> <small></small>';
+    li.firstChild.textContent = b.rawValue;
+    li.lastChild.textContent = b.format + ' · ' + new Date().toLocaleTimeString() + ' · ' + Math.round(t1 - t0) + ' ms';
+    $('codes').prepend(li);
+    if (tapAt) {
+      $('tap').textContent = 'Tap-to-beep: ' + Math.round(performance.now() - tapAt) + ' ms (' + b.rawValue + ')';
+      tapAt = 0;
+      $('start').classList.remove('waiting');
+    }
+  }
+  schedule(Math.max(0, INTERVAL - (performance.now() - t0)));
+}
+
+$('start').addEventListener('click', async () => {
+  if (!stream) await startCamera();
+  lastSeen.clear();
+  tapAt = performance.now();
+  $('tap').textContent = 'Tap-to-beep: waiting for a code…';
+  $('start').classList.add('waiting');
+});
+$('camera').addEventListener('click', () => (stream ? stopCamera() : startCamera()));
+$('lowres').addEventListener('change', () => { if (stream) startCamera(); });
+$('poly').addEventListener('change', async () => { detectTotal = 0; detectCount = 0; await setupDetector(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) stopCamera(); });
+
+setupDetector().catch((e) => { $('err').textContent = 'Detector: ' + e.message; });
+</script>
+</body>
+</html>

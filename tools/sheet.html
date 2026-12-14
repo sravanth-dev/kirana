@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Kirana code sheet K01–K24</title>
+<!-- Local tool only: needs node_modules (run tools/serve.mjs from the repo root).
+     tests/sheet.spec.js prints this page to code-sheet.pdf. -->
+<style>
+  @page { size: A4 portrait; margin: 0; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: #fff; color: #000; font-family: Arial, Helvetica, sans-serif; }
+  /* A4 is 210 x 297 mm. Three 60 mm bars with 9 mm gaps and 6 mm edges = 210 mm.
+     A 9 mm gap is about 10 bar modules: the quiet zone Code 128 needs. */
+  .page { width: 210mm; height: 297mm; padding: 8mm 6mm; display: grid;
+          grid-template-columns: repeat(3, 60mm); column-gap: 9mm;
+          grid-template-rows: repeat(8, 1fr); }
+  .cell { display: flex; flex-direction: column; align-items: center; justify-content: flex-start; padding-top: 2mm; }
+  .bars { width: 60mm; height: 16mm; display: block; }
+  .bars svg { width: 60mm; height: 16mm; display: block; }
+  .code { font-size: 18pt; font-weight: 700; letter-spacing: 1pt; margin-top: 1mm; }
+  .name { width: 60mm; border-bottom: 0.4mm solid #000; height: 8mm; }
+</style>
+</head>
+<body>
+<div class="page" id="page"></div>
+<script src="../node_modules/bwip-js/dist/bwip-js-min.js"></script>
+<script>
+  var page = document.getElementById('page');
+  for (var i = 1; i <= 24; i++) {
+    var code = 'K' + (i < 10 ? '0' : '') + i;
+    var cell = document.createElement('div');
+    cell.className = 'cell';
+    cell.setAttribute('data-code', code);
+    var svg = bwipjs.toSVG({ bcid: 'code128', text: code, height: 16, scale: 3, includetext: false, paddingwidth: 0, paddingheight: 0 });
+    svg = svg.replace('<svg ', '<svg preserveAspectRatio="none" ');
+    cell.innerHTML = '<div class="bars">' + svg + '</div><div class="code">' + code + '</div><div class="name"></div>';
+    page.appendChild(cell);
+  }
+  document.body.setAttribute('data-ready', '1');
+</script>
+</body>
+</html>

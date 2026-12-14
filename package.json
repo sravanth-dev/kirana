@@ -6,7 +6,7 @@
     "test": "node --test",
     "e2e": "playwright test",
     "serve": "node tools/serve.mjs 8080",
-    "test:live": "BASE_URL=https://sravanth-dev.github.io/kirana/ playwright test"
+    "test:live": "node tools/live-test.mjs"
   },
   "repository": {
     "type": "git",
