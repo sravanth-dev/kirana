@@ -78,18 +78,19 @@ Run the unit tests with `node --test` and the browser tests with `npx playwright
 
 **What it does.** The four tabs (Bill, Stock In, Items, Today), the bottom bar, and the sheets: keypad, unknown code, item form, search, add-by-scan and add-barcode. Backup, restore, undo and the storage protection line live on Today.
 
-**Under the hood.** Plain DOM built with a tiny `h(tag, attrs, children)` helper; text always goes in with `textContent`, so a product name can never inject HTML. The items store is cached in two `Map`s (by id and by code) so a scan finds its item without waiting for IndexedDB. The cart is an array of entries; `renderCart()` redraws only the cart list and the SAVE button, never the camera. One `<video>` element moves between camera slots (Bill, Stock In, Add sheets), and `updateCamera()` decides from the current tab and sheet whether the camera runs, or keeps its preview with detection paused (keypad open). All maths is called from `core.js`.
+**Under the hood.** Plain DOM built with a tiny `h(tag, attrs, children)` helper; text always goes in with `textContent`, so a product name can never inject HTML. The items store is cached in two `Map`s (by id and by code) so a scan finds its item without waiting for IndexedDB. The cart is an array of entries, and each entry keeps its own `<li>` in a `Map` (keyed rendering): `renderCart()` changes only the text that differs, such as one quantity, one amount and the SAVE total, and moves at most one line. It never touches the camera. CSS `contain` on the cart lines, the main area and the bars keeps the phone's layout work local. During the build, rebuilding every line on each tap made Chrome re-shape all the Telugu text. At 6× CPU slowdown that cost about 250 ms a tap; keyed rendering brought it under 30 ms. One `<video>` element moves between camera slots (Bill, Stock In, Add sheets), and `updateCamera()` decides from the current tab and sheet whether the camera runs, or keeps its preview with detection paused (keypad open). All maths is called from `core.js`.
 
 **ECE analogy.** A state machine: (tab, sheet, stockItem) is the state, scans and taps are inputs, and `updateCamera()` is the output decoder that drives the camera enable line.
 
 **Where bugs would hide.**
 - Stale cache: after a save the code reloads the item `Map`s; forgetting that shows old stock.
+- Keyed rendering: a line's name is drawn once when its `<li>` is built. If an item were renamed while it sat in the cart, the line would keep the old name until the bill is saved.
 - The keypad's input limits (3 decimals for kg, 2 for rupees, none for counts).
 - Two quick taps on SAVE: the `saving` flag blocks the second.
 - Labels: the Telugu words are placeholders.
 
 **Questions.**
-1. While the keypad is open on the Bill screen, the camera preview still shows. Why are scans ignored?
+1. While the keypad is open on the Bill screen, the camera preview still shows. Why are scans ignored? And why does tapping + on one line not rebuild the other lines?
 2. What happens when a registered loose item (Sugar, K01) is scanned on the Bill screen, step by step?
 3. Why is the undo a two-tap button instead of a confirmation pop-up?
 
