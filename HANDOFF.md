@@ -35,7 +35,7 @@ Once it is in:
 - **Added:** a red "Backup not done today" banner on every screen while there is data and no backup today; tapping it makes the backup.
 - **Added:** a blue "New version ready" banner when an update has downloaded. The app checks for updates each time it comes to the front.
 - **Added:** unexpected errors show as a message on screen; Today shows the free space Chrome allows the app; "Storage protected: no" shows in red.
-- **Speed test and battery:** while the laptop ran on battery with its CPU at 1.4 GHz, the 6× test was unreliable (40–200 ms), and version 0.1's code failed the same way. With version 0.3 it passed again (slowest tap 49 ms). If it ever fails, plug the laptop in before suspecting the code: Chrome's 6× slowdown multiplies the laptop's own speed.
+- **Speed test and battery:** while the laptop ran on battery with its CPU at 1.4 GHz, the 6× test was unreliable (40–200 ms), and version 0.1's code failed the same way. With version 0.3, still on battery, it passed once locally (slowest tap 49 ms) but failed against the live site: most taps took 10–40 ms, with occasional spikes of 100–260 ms. It has not yet been rerun on mains power. If it ever fails, plug the laptop in before suspecting the code: Chrome's 6× slowdown multiplies the laptop's own speed.
 
 Every phase passed and nothing is blocked. All of section 6's numbers matched on the first run; none of them looked wrong.
 
