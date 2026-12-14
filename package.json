@@ -1,0 +1,30 @@
+{
+  "name": "kirana",
+  "version": "1.0.0",
+  "description": "Kirana billing app: offline web app for a small shop",
+  "scripts": {
+    "test": "node --test",
+    "e2e": "playwright test",
+    "serve": "node tools/serve.mjs 8080",
+    "test:live": "BASE_URL=https://sravanth-dev.github.io/kirana/ playwright test"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sravanth-dev/kirana.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "module",
+  "bugs": {
+    "url": "https://github.com/sravanth-dev/kirana/issues"
+  },
+  "homepage": "https://github.com/sravanth-dev/kirana#readme",
+  "devDependencies": {
+    "@playwright/test": "^1.66.0",
+    "barcode-detector": "^3.2.6",
+    "bwip-js": "^4.11.4",
+    "fake-indexeddb": "^6.2.9"
+  },
+  "private": true
+}
