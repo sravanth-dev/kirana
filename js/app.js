@@ -1,0 +1,888 @@
+// app.js: the screens (SPEC.md section 4). Bill, Stock In, Items and Today, plus the
+// keypad, unknown-code, item-form, search and add-scan sheets.
+// All money maths comes from core.js; all storage goes through db.js.
+// Rule for speed on an old phone: on each scan or tap, redraw only the cart and the
+// total; the camera preview is never touched.
+
+import {
+  itemLine, billTotals, qtyForAmount, lineAmount, purchaseResult, unitCost, dayTotals, perOf,
+  parseKg, parseRupees, parseDecimal, formatRupees, formatPrice, formatQty, formatQtyShort,
+  formatAmountQty, localDay, normalizeCode,
+} from './core.js';
+import { openKirana } from './db.js';
+import { Scanner, beep, unlockAudio } from './scanner.js';
+
+export const VERSION = '0.1.0';
+const SHORT_VERSION = 'v' + VERSION.split('.').slice(0, 2).join('.');
+
+const params = new URLSearchParams(location.search);
+const TEST = params.get('test') === '1';
+const NOCAM = params.get('cam') === '0';
+
+// ---- labels: Telugu above English (Telugu words are placeholders for the owner) ----
+const L = {
+  bill: ['బిల్లు', 'Bill'],
+  stockin: ['సరుకు', 'Stock In'],
+  items: ['వస్తువులు', 'Items'],
+  today: ['ఈరోజు', 'Today'],
+  search: ['వెతకండి', 'Search'],
+  other: ['ఇతర ₹', 'Other ₹'],
+  weight: ['బరువు', 'Weight (kg)'],
+  weightL: ['బరువు', 'Volume (L)'],
+  money: ['డబ్బు', 'Money (₹)'],
+  count: ['సంఖ్య', 'Quantity'],
+  total: ['మొత్తం', 'Total'],
+  scan: ['స్కాన్', 'Scan'],
+  unknown: ['తెలియని కోడ్', 'Unknown code'],
+  register: ['నమోదు', 'Register now'],
+  sellOther: ['ఇతర ₹ గా అమ్మండి', 'Sell as Other ₹'],
+  save: ['సేవ్', 'SAVE'],
+  cancel: ['రద్దు', 'Cancel'],
+  add: ['చేర్చు', 'ADD'],
+  addItem: ['+ కొత్తది', '+ Add'],
+  piece: ['ముక్క', 'Piece'],
+  kg: ['కిలో', 'Kg'],
+  litre: ['లీటరు', 'Litre'],
+  backup: ['బ్యాకప్', 'BACKUP NOW'],
+  undo: ['చివరి బిల్లు రద్దు', 'Undo last bill'],
+};
+
+// ---- tiny DOM helpers ----
+function h(tag, attrs) {
+  const el = document.createElement(tag);
+  if (attrs) {
+    for (const k of Object.keys(attrs)) {
+      const v = attrs[k];
+      if (v == null || v === false) continue;
+      if (k === 'class') el.className = v;
+      else if (k === 'text') el.textContent = v;
+      else if (k.slice(0, 2) === 'on') el.addEventListener(k.slice(2), v);
+      else el.setAttribute(k, v === true ? '' : v);
+    }
+  }
+  for (let i = 2; i < arguments.length; i++) {
+    const c = arguments[i];
+    if (c == null || c === false) continue;
+    if (Array.isArray(c)) c.forEach((x) => x != null && el.appendChild(typeof x === 'string' ? document.createTextNode(x) : x));
+    else el.appendChild(typeof c === 'string' ? document.createTextNode(c) : c);
+  }
+  return el;
+}
+function bi(key, extra) {
+  const pair = L[key] || [key, key];
+  return h('span', { class: 'bi' }, h('span', { class: 'te', text: pair[0] }), h('span', { class: 'en', text: pair[1] + (extra || '') }));
+}
+function nameOf(item) {
+  return h('span', { class: 'name' },
+    item.te ? h('span', { class: 'te', text: item.te }) : null,
+    item.en ? h('span', { class: 'en', text: item.en }) : null);
+}
+function label(item) { return item.en || item.te; }
+const $ = (id) => document.getElementById(id);
+function clear(el) { while (el.firstChild) el.removeChild(el.firstChild); return el; }
+function paiseToInput(p) { const r = p % 100; return Math.floor(p / 100) + (r ? '.' + (r < 10 ? '0' : '') + r : ''); }
+function unitWord(unit) { return unit === 'pc' ? 'pc' : unit === 'g' ? 'kg' : 'L'; }
+
+let toastTimer = 0;
+function toast(msg) {
+  const t = $('toast');
+  t.textContent = msg;
+  t.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { t.hidden = true; }, 2000);
+}
+
+const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+function dayLabel(day) {
+  const p = day.split('-').map(Number);
+  const d = new Date(p[0], p[1] - 1, p[2]);
+  return DAYS[d.getDay()] + ' ' + d.getDate() + ' ' + MONTHS[d.getMonth()];
+}
+function shiftDay(day, n) {
+  const p = day.split('-').map(Number);
+  return localDay(new Date(p[0], p[1] - 1, p[2] + n, 12).getTime());
+}
+
+// ---- state ----
+let K = null;               // the database API
+const items = new Map();    // id -> item (cache of the items store)
+const byCode = new Map();   // code -> item
+let cart = [];              // newest first: { key, itemId, qty, amount } or { key, quick, code }
+let nextKey = 1;
+let tab = 'bill';
+let sheet = null;           // name of the open sheet, or null
+let sheetScan = null;       // when a sheet wants scans (add, add-code): its handler
+let stockItem = null;       // item chosen on Stock In
+let todayDay = localDay(Date.now());
+let scanner = null;
+let saving = false;
+
+async function loadItems() {
+  const list = await K.listItems(true);
+  items.clear();
+  byCode.clear();
+  for (const it of list) {
+    items.set(it.id, it);
+    for (const c of it.codes) byCode.set(c, it);
+  }
+}
+function putItem(it) {
+  items.set(it.id, it);
+  for (const c of it.codes) byCode.set(c, it);
+}
+function activeItems() {
+  return Array.from(items.values()).filter((i) => i.active)
+    .sort((a, b) => label(a).localeCompare(label(b)));
+}
+
+// ---- camera routing ----
+
+function cameraSlot() {
+  if (sheet) return sheetScan ? 'cam-sheet' : null;
+  if (tab === 'bill') return 'cam-bill';
+  if (tab === 'stockin' && !stockItem) return 'cam-stockin';
+  return null;
+}
+
+let currentSlot = null;
+function updateCamera() {
+  const slotId = cameraSlot();
+  // A sheet without scanning keeps the preview but pauses detection.
+  const keepPreview = !slotId && sheet && currentSlot && $(currentSlot);
+  scanner.suspend(!!sheet && !sheetScan);
+  if (keepPreview) return;
+  currentSlot = slotId;
+  if (slotId) {
+    const slot = $(slotId);
+    const v = scanner.video; // held by reference: re-rendering a screen may detach it
+    if (slot && v.parentNode !== slot) {
+      slot.insertBefore(v, slot.firstChild);
+      if (v.srcObject) v.play().catch(() => {}); // moving a video element pauses it
+    }
+  }
+  if (!slotId) { scanner.stop(); return; }
+  if (NOCAM) { setCamStatus('off', 'Camera off (test)'); return; }
+  if (scanner.state === 'off' || scanner.state === 'error') scanner.start();
+}
+
+function setCamStatus(state, detail) {
+  let text;
+  if (state === 'scanning') text = 'Scanning…';
+  else if (state === 'paused') text = 'Paused: tap to scan';
+  else if (state === 'starting') text = 'Starting camera…';
+  else if (state === 'error') text = (detail || 'Camera error') + ' — tap to retry';
+  else text = detail || 'Camera off';
+  document.querySelectorAll('.camstatus').forEach((el) => { el.textContent = text; });
+}
+
+function onCameraTap() {
+  unlockAudio();
+  if (NOCAM) return;
+  if (scanner.state !== 'scanning' && scanner.state !== 'starting') scanner.start();
+}
+
+// Every scan (camera or __scan) arrives here.
+function onCode(code) {
+  if (sheetScan) { sheetScan(code); return; }
+  if (sheet) return;
+  if (tab === 'bill') billScan(code);
+  else if (tab === 'stockin') stockScan(code);
+}
+
+// ---- Bill ----
+
+function billScan(code) {
+  const item = byCode.get(code);
+  if (!item) { beep(600); openUnknown(code); return; }
+  beep();
+  addToCart(item);
+}
+
+function addToCart(item) {
+  if (item.unit === 'pc') {
+    const i = cart.findIndex((e) => e.itemId === item.id && e.amount == null);
+    if (i >= 0) {
+      const e = cart[i];
+      e.qty += 1;
+      cart.splice(i, 1);
+      cart.unshift(e);
+    } else {
+      cart.unshift({ key: nextKey++, itemId: item.id, qty: 1, amount: null });
+    }
+    renderCart();
+  } else {
+    openKeypad({
+      item: item,
+      modes: ['weight', 'money'],
+      onAdd: (v, mode) => {
+        if (mode === 'money') cart.unshift({ key: nextKey++, itemId: item.id, qty: qtyForAmount(v, item.sell, item.unit), amount: v });
+        else cart.unshift({ key: nextKey++, itemId: item.id, qty: v, amount: null });
+        renderCart();
+      },
+    });
+  }
+}
+
+function cartLines() {
+  return cart.map((e) => {
+    if (e.quick != null) return { e: e, line: { item: null, amount: e.quick, cost: null, code: e.code } };
+    const item = items.get(e.itemId);
+    return { e: e, item: item, line: itemLine(item, e.qty, e.amount) };
+  });
+}
+
+function renderCart() {
+  const ul = clear($('cart'));
+  const rows = cartLines();
+  for (const r of rows) {
+    const e = r.e;
+    let left, qty;
+    if (e.quick != null) {
+      left = h('span', { class: 'name' }, bi('other'), e.code ? h('span', { class: 'en muted', text: e.code }) : null);
+      qty = h('span', { class: 'qty' });
+    } else if (r.item.unit === 'pc') {
+      left = nameOf(r.item);
+      qty = h('span', { class: 'qty' },
+        h('button', { type: 'button', 'aria-label': 'minus', 'data-testid': 'minus', onclick: () => changeQty(e, -1) }, '−'),
+        h('button', { type: 'button', class: 'q', 'data-testid': 'qty', onclick: () => typeQty(e) }, String(e.qty)),
+        h('button', { type: 'button', 'aria-label': 'plus', 'data-testid': 'plus', onclick: () => changeQty(e, 1) }, '+'));
+    } else {
+      left = nameOf(r.item);
+      qty = h('span', { class: 'qty' }, h('span', { class: 'q', 'data-testid': 'qty', text: formatQty(e.qty, r.item.unit) }));
+    }
+    ul.appendChild(h('li', { 'data-key': e.key, 'data-testid': 'line' },
+      left, qty,
+      h('span', { class: 'amt', 'data-testid': 'amount', text: formatRupees(r.line.amount) }),
+      h('button', { type: 'button', class: 'x', 'aria-label': 'remove', 'data-testid': 'remove', onclick: () => removeLine(e) }, '✕')));
+  }
+  $('cart-empty').textContent = rows.length ? '' : 'Scan an item to start a bill';
+  const t = billTotals(rows.map((r) => r.line));
+  const save = $('btn-save');
+  clear(save).appendChild(document.createTextNode(L.save[1] + '  ' + formatPrice(t.total)));
+  save.disabled = rows.length === 0 || saving;
+  save.setAttribute('data-total', String(t.total));
+  $('roundline').textContent = t.round ? formatRupees(t.sub) + (t.round > 0 ? ' + ' : ' − ') + formatRupees(Math.abs(t.round)) + ' round' : '';
+}
+
+function changeQty(e, d) {
+  e.qty = Math.max(1, e.qty + d);
+  renderCart();
+}
+function removeLine(e) {
+  cart = cart.filter((x) => x !== e);
+  renderCart();
+}
+function typeQty(e) {
+  const item = items.get(e.itemId);
+  openKeypad({ item: item, modes: ['count'], onAdd: (v) => { e.qty = v; renderCart(); } });
+}
+
+async function saveBill() {
+  if (!cart.length || saving) return;
+  saving = true;
+  $('btn-save').disabled = true;
+  const saved = cart.slice();
+  const entries = saved.slice().reverse().map((e) => {
+    if (e.quick != null) return { quick: e.quick, code: e.code || null };
+    if (e.amount != null) return { item: e.itemId, amount: e.amount };
+    return { item: e.itemId, qty: e.qty };
+  });
+  try {
+    const ev = await K.saveSale(entries);
+    cart = cart.filter((e) => saved.indexOf(e) < 0); // keep anything scanned while saving
+    await loadItems();
+    toast('Saved ' + formatPrice(ev.total));
+  } catch (err) {
+    toast('Not saved: ' + err.message);
+  } finally {
+    saving = false;
+    renderCart();
+  }
+}
+
+function openOtherAmount(code) {
+  openKeypad({
+    title: L.other[1] + (code ? '  ' + code : ''),
+    modes: ['money'],
+    onAdd: (v) => { cart.unshift({ key: nextKey++, quick: v, code: code || null }); beep(); renderCart(); },
+  });
+}
+
+// ---- sheets ----
+
+function openSheet(name, content, scanHandler) {
+  sheet = name;
+  sheetScan = scanHandler || null;
+  const panel = clear($('panel'));
+  panel.setAttribute('data-sheet', name);
+  panel.appendChild(content);
+  $('sheet').hidden = false;
+  updateCamera();
+}
+function closeSheet() {
+  sheet = null;
+  sheetScan = null;
+  $('sheet').hidden = true;
+  clear($('panel')).removeAttribute('data-sheet');
+  updateCamera();
+}
+
+// Keypad. opts: { item?, title?, modes: ['weight','money'] | ['count'] | ['money'], onAdd(value, mode) }
+// weight -> integer g/ml; money -> integer paise; count -> integer pieces.
+function openKeypad(opts) {
+  const item = opts.item || null;
+  let mode = opts.modes[0];
+  let str = '';
+  const show = h('div', { class: 'keyshow', 'data-testid': 'keyshow' });
+  const addBtn = h('button', { type: 'button', class: 'primary', 'data-testid': 'key-add', onclick: () => {
+    const v = value();
+    if (!v) return;
+    closeSheet();
+    opts.onAdd(v, mode);
+  } }, bi('add'));
+  const modeRow = h('div', { class: 'seg' });
+  const presets = h('div', { class: 'presets' });
+
+  function decimals() { return mode === 'weight' ? 3 : mode === 'money' ? 2 : 0; }
+  function value() {
+    if (str === '') return null;
+    if (mode === 'weight') return parseKg(str);
+    if (mode === 'money') return parseRupees(str);
+    return parseDecimal(str, 0);
+  }
+  function render() {
+    const v = value();
+    let text;
+    if (mode === 'weight') {
+      const q = v || 0;
+      text = formatQty(q, item.unit) + '  =  ' + formatRupees(lineAmount(q, item.sell, item.unit));
+    } else if (mode === 'money') {
+      const a = v || 0;
+      text = item ? formatAmountQty(a, qtyForAmount(a, item.sell, item.unit), item.unit) : formatRupees(a);
+    } else {
+      const n = v || 0;
+      text = n + ' pc' + (item ? '  =  ' + formatRupees(lineAmount(n, item.sell, item.unit)) : '');
+    }
+    show.textContent = text;
+    addBtn.disabled = !v;
+    clear(modeRow);
+    if (opts.modes.length > 1) {
+      for (const m of opts.modes) {
+        modeRow.appendChild(h('button', { type: 'button', class: m === mode ? 'on' : '', 'data-testid': 'mode-' + m,
+          onclick: () => { mode = m; str = ''; render(); } }, bi(m === 'weight' && item.unit === 'ml' ? 'weightL' : m)));
+      }
+    }
+    clear(presets);
+    let list = [];
+    if (mode === 'weight') list = item.unit === 'ml' ? [['100 ml', '0.100'], ['250 ml', '0.250'], ['500 ml', '0.500'], ['1 L', '1']] : [['100 g', '0.100'], ['250 g', '0.250'], ['500 g', '0.500'], ['1 kg', '1']];
+    else if (mode === 'money') list = [['₹10', '10'], ['₹20', '20'], ['₹50', '50'], ['₹100', '100']];
+    for (const p of list) presets.appendChild(h('button', { type: 'button', onclick: () => { str = p[1]; render(); } }, p[0]));
+    presets.hidden = !list.length;
+  }
+  function press(k) {
+    if (k === '<') str = str.slice(0, -1);
+    else if (k === '.') { if (decimals() && str.indexOf('.') < 0) str = (str || '0') + '.'; }
+    else {
+      const dot = str.indexOf('.');
+      if (dot >= 0 && str.length - dot - 1 >= decimals()) return;
+      if (str.replace('.', '').length >= 7) return;
+      str = str === '0' ? k : str + k;
+    }
+    render();
+  }
+  const keys = h('div', { class: 'keys' });
+  for (const k of ['1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '0', '<']) {
+    keys.appendChild(h('button', { type: 'button', 'data-key': k, 'data-testid': 'key-' + (k === '.' ? 'dot' : k === '<' ? 'back' : k),
+      onclick: () => press(k) }, k === '<' ? '⌫' : k));
+  }
+  const head = h('div', { class: 'sheethead' },
+    item ? nameOf(item) : h('span', { class: 'big', text: opts.title || '' }),
+    item ? h('span', { class: 'big', text: formatPrice(item.sell) + (item.unit === 'pc' ? '' : '/' + unitWord(item.unit)) }) : null);
+  openSheet('keypad', h('div', { 'data-testid': 'keypad' }, head, modeRow, show, presets, keys,
+    h('div', { class: 'actions' }, h('button', { type: 'button', 'data-testid': 'key-cancel', onclick: closeSheet }, bi('cancel')), addBtn)));
+  render();
+}
+
+function openUnknown(code) {
+  openSheet('unknown', h('div', { class: 'stack', 'data-testid': 'unknown' },
+    h('div', { class: 'sheethead' }, bi('unknown'), h('span', { class: 'big', 'data-testid': 'unknown-code', text: code })),
+    h('button', { type: 'button', 'data-testid': 'register', onclick: () => openItemForm({ code: code, onSaved: (it) => { if (tab === 'bill') addToCart(it); } }) }, bi('register')),
+    h('button', { type: 'button', 'data-testid': 'sell-other', onclick: () => openOtherAmount(code) }, bi('sellOther')),
+    h('button', { type: 'button', 'data-testid': 'unknown-cancel', onclick: closeSheet }, bi('cancel'))));
+}
+
+function openSearch(onPick) {
+  const input = h('input', { type: 'search', placeholder: 'Search / వెతకండి', 'data-testid': 'search-input', autocomplete: 'off' });
+  const list = h('ul', { class: 'rows' });
+  function render() {
+    const q = input.value.trim().toLowerCase();
+    clear(list);
+    for (const it of activeItems()) {
+      if (q && !((it.te || '').toLowerCase().includes(q) || (it.en || '').toLowerCase().includes(q) || it.codes.some((c) => c.toLowerCase() === q))) continue;
+      list.appendChild(h('li', null, h('button', { type: 'button', 'data-testid': 'search-row',
+        onclick: () => { closeSheet(); onPick(it); } }, nameOf(it), h('span', { class: 'num', text: formatPrice(it.sell) }))));
+    }
+  }
+  input.addEventListener('input', render);
+  openSheet('search', h('div', { class: 'stack' }, h('div', { class: 'inputline' }, input,
+    h('button', { type: 'button', onclick: closeSheet }, bi('cancel'))), list));
+  render();
+  input.focus();
+}
+
+// Item form. opts: { code } for a new item, or { item } to edit; onSaved(item)
+function openItemForm(opts) {
+  const editing = opts.item || null;
+  const err = h('div', { class: 'err', 'data-testid': 'form-error' });
+  const te = h('input', { type: 'text', lang: 'te', 'data-testid': 'f-te', value: editing ? editing.te : '' });
+  const en = h('input', { type: 'text', 'data-testid': 'f-en', value: editing ? editing.en : '' });
+  let unit = editing ? editing.unit : 'pc';
+  const unitRow = h('div', { class: 'seg' });
+  const sellLab = h('span', { class: 'lab' });
+  const buyLab = h('span', { class: 'lab' });
+  const stockLab = h('span', { class: 'lab' });
+  const sell = h('input', { inputmode: 'decimal', 'data-testid': 'f-sell', value: editing ? paiseToInput(editing.sell) : '' });
+  const buy = h('input', { inputmode: 'decimal', 'data-testid': 'f-buy' });
+  const stock = h('input', { inputmode: 'decimal', 'data-testid': 'f-stock' });
+  let active = editing ? editing.active : true;
+  const activeBtn = h('button', { type: 'button', 'data-testid': 'f-active' });
+
+  function renderUnit() {
+    clear(unitRow);
+    for (const u of [['pc', 'piece'], ['g', 'kg'], ['ml', 'litre']]) {
+      unitRow.appendChild(h('button', { type: 'button', class: unit === u[0] ? 'on' : '', 'data-testid': 'f-unit-' + u[0], disabled: !!editing && unit !== u[0],
+        onclick: () => { if (!editing) { unit = u[0]; renderUnit(); } } }, bi(u[1])));
+    }
+    const per = unit === 'pc' ? 'per piece' : unit === 'g' ? 'per kg' : 'per litre';
+    sellLab.textContent = 'Selling price ₹ ' + per;
+    buyLab.textContent = 'Buying price ₹ ' + per;
+    stockLab.textContent = 'Stock now (' + unitWord(unit) + ')';
+  }
+  function renderActive() {
+    activeBtn.textContent = active ? 'Shown in lists (tap to hide)' : 'Hidden (tap to show)';
+  }
+  activeBtn.addEventListener('click', () => { active = !active; renderActive(); });
+  renderUnit();
+  renderActive();
+
+  async function save() {
+    err.textContent = '';
+    const s = parseRupees(sell.value);
+    if (!te.value.trim() && !en.value.trim()) { err.textContent = 'Type a Telugu or English name'; return; }
+    if (s == null) { err.textContent = 'Type the selling price'; return; }
+    try {
+      let it;
+      if (editing) {
+        it = await K.updateItem(editing.id, { te: te.value, en: en.value, sell: s, active: active });
+      } else {
+        const b = buy.value.trim() === '' ? 0 : parseRupees(buy.value);
+        const q = stock.value.trim() === '' ? 0 : (unit === 'pc' ? parseDecimal(stock.value, 0) : parseKg(stock.value));
+        if (b == null) { err.textContent = 'Buying price is not a number'; return; }
+        if (q == null) { err.textContent = 'Stock is not a number'; return; }
+        it = await K.addItem({ code: opts.code, te: te.value, en: en.value, unit: unit, sell: s, cost: b, stock: q });
+      }
+      putItem(it);
+      closeSheet();
+      toast(editing ? 'Item saved' : 'Registered ' + label(it));
+      if (tab === 'items') renderItems();
+      if (opts.onSaved) opts.onSaved(it);
+    } catch (e) {
+      err.textContent = e.message;
+    }
+  }
+
+  const codes = editing ? editing.codes : [normalizeCode(opts.code)];
+  openSheet('itemform', h('div', { class: 'form', 'data-testid': 'itemform' },
+    h('div', { class: 'big', 'data-testid': 'f-code', text: 'Code ' + codes.join(', ') }),
+    h('label', null, h('span', { class: 'lab', text: 'Telugu name / తెలుగు పేరు' }), te),
+    h('label', null, h('span', { class: 'lab', text: 'English name' }), en),
+    h('div', null, h('span', { class: 'lab', text: 'Sold by' }), unitRow),
+    h('label', null, sellLab, sell),
+    editing ? null : h('div', { class: 'row2' }, h('label', null, buyLab, buy), h('label', null, stockLab, stock)),
+    editing ? activeBtn : null,
+    editing ? h('button', { type: 'button', 'data-testid': 'f-addcode', onclick: () => openAddCode(editing) }, 'Add another barcode') : null,
+    editing ? h('div', { class: 'muted', text: 'Stock ' + formatQtyShort(editing.stock, editing.unit) + ', average cost ' + formatRupees(editing.avg_cost) + '. Change stock with Stock In.' }) : null,
+    err,
+    h('div', { class: 'actions' },
+      h('button', { type: 'button', 'data-testid': 'f-cancel', onclick: closeSheet }, bi('cancel')),
+      h('button', { type: 'button', class: 'primary', 'data-testid': 'f-save', onclick: save }, bi('save')))));
+}
+
+// A second barcode for an item, such as a new pack design.
+function openAddCode(item) {
+  const typed = h('input', { type: 'text', placeholder: 'Or type the code', 'data-testid': 'addcode-input' });
+  async function got(code) {
+    const c = normalizeCode(code);
+    if (!c) return;
+    beep();
+    try {
+      const it = await K.addCode(item.id, c);
+      putItem(it);
+      toast('Barcode added');
+      openItemForm({ item: it });
+    } catch (e) {
+      toast(e.message);
+      openItemForm({ item: items.get(item.id) || item });
+    }
+  }
+  openSheet('addcode', h('div', { class: 'stack', 'data-testid': 'addcode' },
+    h('div', { class: 'big', text: 'Scan the new barcode for ' + label(item) }),
+    h('div', { class: 'camslot', id: 'cam-sheet', onclick: onCameraTap }, h('div', { class: 'target' })),
+    h('div', { class: 'camstatus' }),
+    h('div', { class: 'inputline' }, typed, h('button', { type: 'button', onclick: () => got(typed.value) }, 'OK')),
+    h('button', { type: 'button', onclick: () => openItemForm({ item: items.get(item.id) || item }) }, bi('cancel'))), got);
+}
+
+// + Add starts by scanning. A code that's already registered opens that item instead.
+function openAddScan() {
+  const typed = h('input', { type: 'text', placeholder: 'Or type the code', 'data-testid': 'add-code-input', autocapitalize: 'characters' });
+  function got(code) {
+    const c = normalizeCode(code);
+    if (!c) return;
+    beep();
+    const existing = byCode.get(c);
+    if (existing) openItemForm({ item: existing });
+    else openItemForm({ code: c });
+  }
+  openSheet('add', h('div', { class: 'stack', 'data-testid': 'addscan' },
+    h('div', { class: 'big', text: 'Scan the packet, or its sheet code' }),
+    h('div', { class: 'camslot', id: 'cam-sheet', onclick: onCameraTap }, h('div', { class: 'target' })),
+    h('div', { class: 'camstatus' }),
+    h('div', { class: 'inputline' }, typed, h('button', { type: 'button', onclick: () => got(typed.value) }, 'OK')),
+    h('button', { type: 'button', onclick: closeSheet }, bi('cancel'))), got);
+}
+
+// ---- Stock In ----
+
+function stockScan(code) {
+  const item = byCode.get(code);
+  if (!item) { beep(600); toast('Unknown code ' + code + ': register it in Items'); return; }
+  beep();
+  chooseStockItem(item);
+}
+function chooseStockItem(item) {
+  stockItem = item;
+  renderStockIn();
+  updateCamera();
+}
+
+function renderStockIn() {
+  const s = clear($('s-stockin'));
+  if (!stockItem) {
+    s.appendChild(h('div', { class: 'camslot', id: 'cam-stockin', onclick: onCameraTap }, h('div', { class: 'target' })));
+    s.appendChild(h('div', { class: 'camstatus' }));
+    s.appendChild(h('div', { class: 'form' },
+      h('div', { class: 'big', text: 'Scan the item you bought' }),
+      h('button', { type: 'button', 'data-testid': 'stock-search', onclick: () => openSearch(chooseStockItem) }, bi('search'))));
+    if (scanner) setCamStatus(scanner.state);
+    return;
+  }
+  const it = items.get(stockItem.id) || stockItem;
+  const loose = it.unit !== 'pc';
+  const qty = h('input', { inputmode: 'decimal', 'data-testid': 'p-qty' });
+  const paid = h('input', { inputmode: 'decimal', 'data-testid': 'p-paid' });
+  const per = h('div', { class: 'big', 'data-testid': 'p-per' });
+  const avg = h('div', { class: 'big', 'data-testid': 'p-avg' });
+  const err = h('div', { class: 'err' });
+  const saveBtn = h('button', { type: 'button', class: 'primary', 'data-testid': 'p-save', disabled: true }, bi('save'));
+  function values() {
+    const q = loose ? parseKg(qty.value) : parseDecimal(qty.value, 0);
+    const p = parseRupees(paid.value);
+    return { q: q, p: p };
+  }
+  function update() {
+    const v = values();
+    if (v.q && v.p != null) {
+      const uc = unitCost(v.q, v.p, it.unit);
+      per.textContent = '= ' + formatRupees(uc) + ' per ' + unitWord(it.unit) + ' (sells at ' + formatPrice(it.sell) + ')';
+      per.className = 'big' + (uc >= it.sell ? ' red' : '');
+      avg.textContent = 'New average cost: ' + formatRupees(purchaseResult(it, v.q, v.p).avg_after);
+      saveBtn.disabled = false;
+    } else {
+      per.textContent = '';
+      avg.textContent = '';
+      saveBtn.disabled = true;
+    }
+  }
+  qty.addEventListener('input', update);
+  paid.addEventListener('input', update);
+  saveBtn.addEventListener('click', async () => {
+    const v = values();
+    if (!v.q || v.p == null) return;
+    saveBtn.disabled = true;
+    try {
+      const r = await K.addPurchase(it.id, v.q, v.p);
+      putItem(r.item);
+      stockItem = null;
+      renderStockIn();
+      updateCamera();
+      toast('Saved: ' + label(r.item) + ' ' + formatQtyShort(r.item.stock, r.item.unit) + ', ' + formatRupees(r.item.avg_cost));
+    } catch (e) {
+      err.textContent = e.message;
+      saveBtn.disabled = false;
+    }
+  });
+  s.appendChild(h('div', { class: 'form', 'data-testid': 'stockin-form' },
+    h('div', { class: 'sheethead' }, nameOf(it),
+      h('span', { class: 'big', 'data-testid': 'p-now', text: 'now: ' + formatQtyShort(it.stock, it.unit) + ', ' + formatRupees(it.avg_cost) })),
+    h('label', null, h('span', { class: 'lab', text: 'Quantity bought (' + unitWord(it.unit) + ')' }), qty),
+    h('label', null, h('span', { class: 'lab', text: 'Total paid ₹' }), paid),
+    per, avg, err,
+    h('div', { class: 'actions' },
+      h('button', { type: 'button', 'data-testid': 'p-cancel', onclick: () => { stockItem = null; renderStockIn(); updateCamera(); } }, bi('cancel')),
+      saveBtn)));
+}
+
+// ---- Items ----
+
+let itemQuery = '';
+function renderItems() {
+  const s = $('s-items');
+  let input = s.querySelector('input');
+  let list = s.querySelector('ul');
+  if (!input) {
+    clear(s);
+    input = h('input', { type: 'search', placeholder: 'Search / వెతకండి', 'data-testid': 'items-search', autocomplete: 'off' });
+    input.addEventListener('input', () => { itemQuery = input.value.trim().toLowerCase(); renderItems(); });
+    list = h('ul', { class: 'rows', 'data-testid': 'items-list' });
+    s.appendChild(h('div', { class: 'toolbar' }, input, h('button', { type: 'button', 'data-testid': 'items-add', onclick: openAddScan }, bi('addItem'))));
+    s.appendChild(list);
+  }
+  clear(list);
+  const all = Array.from(items.values()).sort((a, b) => (b.active - a.active) || label(a).localeCompare(label(b)));
+  for (const it of all) {
+    const q = itemQuery;
+    if (q && !((it.te || '').toLowerCase().includes(q) || (it.en || '').toLowerCase().includes(q) || it.codes.some((c) => c.toLowerCase().includes(q)))) continue;
+    const sheetCode = it.codes.find((c) => /^[A-Za-z]\d{1,3}$/.test(c));
+    list.appendChild(h('li', { 'data-testid': 'item-row', 'data-name': label(it) },
+      h('button', { type: 'button', onclick: () => openItemForm({ item: it }) },
+        h('span', null, nameOf(it), sheetCode ? h('span', { class: 'code', text: sheetCode }) : null, it.active ? null : h('span', { class: 'muted', text: ' (hidden)' })),
+        h('span', { class: 'num' + (it.stock < 0 ? ' red' : ''), 'data-testid': 'i-stock', text: formatQtyShort(it.stock, it.unit) }),
+        h('span', { class: 'num', 'data-testid': 'i-sell', text: formatPrice(it.sell) }),
+        h('span', { class: 'num', 'data-testid': 'i-avg', text: formatRupees(it.avg_cost) }))));
+  }
+  if (!all.length) list.appendChild(h('li', { class: 'empty', text: 'No items yet. Tap + Add and scan a packet.' }));
+}
+
+// ---- Today ----
+
+async function renderToday() {
+  const s = $('s-today');
+  const events = await K.eventsForDay(todayDay);
+  const units = {};
+  items.forEach((it, id) => { units[id] = it.unit; });
+  const t = dayTotals(events, units);
+  clear(s);
+  const line = (labelText, value, id, sub) => h('div', { class: 'line' + (sub ? ' sub' : '') }, h('span', { text: labelText }), h('span', { 'data-testid': id, text: value }));
+  s.appendChild(h('div', { class: 'daynav' },
+    h('button', { type: 'button', 'aria-label': 'previous day', onclick: () => { todayDay = shiftDay(todayDay, -1); renderToday(); } }, '<'),
+    h('span', { class: 'day', 'data-testid': 't-day', text: dayLabel(todayDay) }),
+    h('button', { type: 'button', 'aria-label': 'next day', onclick: () => { todayDay = shiftDay(todayDay, 1); renderToday(); } }, '>')));
+  s.appendChild(h('div', { class: 'stats', 'data-testid': 'today' },
+    line('Bills', String(t.bills), 't-bills'),
+    line('Sales', formatRupees(t.sales), 't-sales'),
+    line('of which Other ₹', formatRupees(t.other), 't-other', true),
+    line('Cost of items sold', formatRupees(t.cost), 't-cost'),
+    line('Profit on items', formatRupees(t.profit), 't-profit')));
+  await renderTodayExtras(s);
+}
+
+// ---- undo, backup, restore, storage protection (Today screen) ----
+
+let undoArmedUntil = 0;
+async function renderTodayExtras(s) {
+  const last = await K.lastSale();
+  const undoBtn = h('button', { type: 'button', class: 'danger', 'data-testid': 'undo', disabled: !last }, bi('undo'));
+  const undoNote = h('div', { 'data-testid': 'undo-note' });
+  undoBtn.addEventListener('click', async () => {
+    const sale = await K.lastSale();
+    if (!sale) return;
+    if (Date.now() > undoArmedUntil) {
+      // two taps instead of a pop-up: the first one says what will be undone
+      undoArmedUntil = Date.now() + 5000;
+      undoNote.textContent = 'Tap again to undo the bill of ' + formatPrice(sale.total) + ' at ' + new Date(sale.ts).toTimeString().slice(0, 5);
+      undoNote.className = 'red';
+      return;
+    }
+    undoArmedUntil = 0;
+    const v = await K.undoLastSale();
+    await loadItems();
+    toast(v ? 'Undone ' + formatPrice(-v.total) : 'Nothing to undo');
+    renderToday();
+  });
+
+  const lastBackup = Number(localStorage.getItem('kirana.lastBackup') || 0);
+  const age = backupAge(lastBackup);
+  const counts = await K.counts();
+  const backupBtn = h('button', { type: 'button', class: 'primary', 'data-testid': 'backup' }, bi('backup'));
+  backupBtn.addEventListener('click', () => backupNow().then(() => renderToday()));
+  const sect = h('div', { class: 'section' },
+    undoBtn, undoNote,
+    h('div', { 'data-testid': 't-backup', class: age.red ? 'red' : '', text: 'Last backup: ' + age.text }),
+    backupBtn,
+    h('div', { 'data-testid': 't-storage', text: 'Storage protected: ' + storageProtected }),
+    h('div', { 'data-testid': 't-version', class: 'muted', text: SHORT_VERSION + ' · ' + counts.items + ' items, ' + counts.events + ' records' }));
+  if (!counts.items && !counts.events) {
+    const file = h('input', { type: 'file', accept: '.txt,.json,text/plain,application/json', 'data-testid': 'restore-file' });
+    const msg = h('div', { 'data-testid': 'restore-msg' });
+    file.addEventListener('change', async () => {
+      const f = file.files && file.files[0];
+      if (!f) return;
+      try {
+        const text = await f.text();
+        const r = await K.importAll(JSON.parse(text));
+        await loadItems();
+        toast('Restored ' + r.items + ' items, ' + r.events + ' records');
+        renderToday();
+      } catch (e) {
+        msg.textContent = 'Restore failed: ' + e.message;
+        msg.className = 'err';
+      }
+    });
+    sect.appendChild(h('label', { class: 'stack' }, h('span', { text: 'Restore from a backup file (only on an empty app)' }), file));
+    sect.appendChild(msg);
+  }
+  s.appendChild(sect);
+}
+
+function backupAge(ts) {
+  if (!ts) return { text: 'never', red: true };
+  const days = Math.floor((Date.now() - ts) / 86400000);
+  if (localDay(ts) === localDay(Date.now())) return { text: 'today ' + new Date(ts).toTimeString().slice(0, 5), red: false };
+  if (days <= 1) return { text: 'yesterday', red: true };
+  return { text: days + ' days ago', red: true };
+}
+
+function backupName() {
+  const d = new Date();
+  const p = (n) => (n < 10 ? '0' : '') + n;
+  return 'kirana-backup-' + localDay(d.getTime()) + '-' + p(d.getHours()) + p(d.getMinutes()) + '.txt';
+}
+
+// BACKUP NOW: a .txt file holding JSON. Shared (to WhatsApp) when the phone allows sharing
+// that file, else downloaded. .json files are not shareable on Android; .txt is.
+async function backupNow() {
+  const data = await K.exportAll();
+  const text = JSON.stringify(data);
+  const name = backupName();
+  const blob = new Blob([text], { type: 'text/plain' });
+  let file = null;
+  try { file = new File([blob], name, { type: 'text/plain' }); } catch (e) { file = null; }
+  // Tests can't drive the share sheet, so ?test=1 always downloads.
+  if (!TEST && file && navigator.canShare && navigator.canShare({ files: [file] })) {
+    try {
+      await navigator.share({ files: [file], title: name, text: 'Kirana backup ' + localDay(Date.now()) });
+      markBackedUp(data);
+      return;
+    } catch (e) {
+      if (e && e.name === 'AbortError') { toast('Backup not shared'); return; }
+      // anything else: fall back to a download
+    }
+  }
+  const url = URL.createObjectURL(blob);
+  const a = h('a', { href: url, download: name });
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+  markBackedUp(data);
+}
+
+function markBackedUp(data) {
+  localStorage.setItem('kirana.lastBackup', String(Date.now()));
+  toast('Backup: ' + data.items.length + ' items, ' + data.events.length + ' records');
+}
+
+// Ask Chrome to protect the storage, and show its answer.
+let storageProtected = 'checking…';
+async function protectStorage() {
+  try {
+    if (!navigator.storage || !navigator.storage.persisted) { storageProtected = 'unknown (not supported)'; return; }
+    let p = await navigator.storage.persisted();
+    if (!p && navigator.storage.persist) p = await navigator.storage.persist();
+    storageProtected = p ? 'yes' : 'no';
+  } catch (e) {
+    storageProtected = 'unknown';
+  }
+}
+
+// ---- tabs ----
+
+function showTab(name) {
+  tab = name;
+  document.querySelectorAll('[data-screen]').forEach((el) => { el.hidden = el.getAttribute('data-screen') !== name; });
+  document.querySelectorAll('nav#tabs button').forEach((b) => b.classList.toggle('on', b.getAttribute('data-tab') === name));
+  $('billbar').hidden = name !== 'bill';
+  if (name === 'stockin') renderStockIn();
+  if (name === 'items') renderItems();
+  if (name === 'today') { todayDay = localDay(Date.now()); renderToday(); }
+  updateCamera();
+}
+
+function renderHeader() {
+  $('date').textContent = dayLabel(localDay(Date.now()));
+  $('ver').textContent = SHORT_VERSION;
+}
+
+// ---- boot ----
+
+export const app = {
+  get K() { return K; },
+  h: h, bi: bi, L: L, toast: toast, renderToday: () => renderToday(), loadItems: () => loadItems(),
+  renderCart: () => renderCart(), renderItems: () => renderItems(), openItemForm: (o) => openItemForm(o),
+  backupNow: () => backupNow(),
+  version: VERSION, shortVersion: SHORT_VERSION,
+  get tab() { return tab; },
+  get scanner() { return scanner; },
+  set sheetScanHandler(fn) { sheetScan = fn; },
+  openSheet: (n, c, s) => openSheet(n, c, s), closeSheet: () => closeSheet(), beep: beep,
+};
+
+async function boot() {
+  renderHeader();
+  setInterval(renderHeader, 60000);
+  document.querySelectorAll('nav#tabs button').forEach((b) => {
+    b.appendChild(bi(b.getAttribute('data-tab')));
+    b.addEventListener('click', () => { if (sheet) closeSheet(); showTab(b.getAttribute('data-tab')); });
+  });
+  $('btn-other').appendChild(bi('other'));
+  $('btn-search').appendChild(bi('search'));
+  $('btn-other').addEventListener('click', () => openOtherAmount(null));
+  $('btn-search').addEventListener('click', () => openSearch((it) => addToCart(it)));
+  $('btn-save').addEventListener('click', saveBill);
+  $('cam-bill').addEventListener('click', onCameraTap);
+  $('camstatus-bill').addEventListener('click', onCameraTap);
+  $('sheet').addEventListener('click', (e) => { if (e.target === $('sheet')) closeSheet(); });
+  document.addEventListener('pointerdown', unlockAudio, { once: true });
+
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('sw.js').catch(() => { /* the app still works online */ });
+  }
+  K = await openKirana();
+  await loadItems();
+  await protectStorage();
+
+  scanner = new Scanner({ video: $('video'), onCode: onCode, onState: setCamStatus });
+  document.addEventListener('visibilitychange', () => { if (!NOCAM) scanner.onVisibility(); });
+
+  // Console helpers (section 6): eventsForDay(today), rebuildFromEvents()
+  window.kirana = K;
+  window.eventsForDay = (d) => K.eventsForDay(d || localDay(Date.now()));
+  window.rebuildFromEvents = () => K.rebuildFromEvents();
+  window.__app = app;
+  if (TEST) window.__scan = (code, hold) => scanner.feed(code, hold);
+
+  renderCart();
+  showTab('bill');
+  document.body.setAttribute('data-ready', '1');
+  window.dispatchEvent(new Event('kirana-ready'));
+}
+
+boot().catch((e) => {
+  document.body.setAttribute('data-ready', 'error');
+  const m = $('main');
+  clear(m).appendChild(h('div', { class: 'form' }, h('div', { class: 'err', text: 'Could not start: ' + e.message })));
+});
+
+export { perOf };

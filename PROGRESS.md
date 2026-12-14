@@ -7,7 +7,7 @@ Hands-free build of SPEC.md section 5. On a resume, start at the first unticked 
 - [x] 3. Money maths — node --test: tests/core.test.js passes
 - [x] 4. Database — node --test: tests/db.test.js passes (fake-indexeddb)
 - [x] 5. Scanner — node --test: tests/scanner.test.js passes
-- [ ] 6. Screens
+- [x] 6. Screens — tests/day.spec.js: day script through the screens, 2 tests pass
 - [ ] 7. Backup, restore, undo
 - [ ] 8. Offline
 - [ ] 9. Live
