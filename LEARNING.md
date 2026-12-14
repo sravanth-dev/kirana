@@ -76,7 +76,9 @@ Run the unit tests with `node --test` and the browser tests with `npx playwright
 
 ## 4. app.js: the screens
 
-**What it does.** The four tabs (Bill, Stock In, Items, Today), the bottom bar, and the sheets: keypad, unknown code, item form, search, add-by-scan and add-barcode. Backup, restore, undo and the storage protection line live on Today.
+**What it does.** The four tabs (Bill, Stock In, Items, Today), the bottom bar, and the sheets: keypad, unknown code, item form, search, add-by-scan and add-barcode. Backup, restore, undo, the storage protection line and free space live on Today. A red banner on every screen says when today's backup is not done yet, and tapping it makes the backup. A blue banner says when a new version has downloaded. Unexpected errors show as a message instead of failing silently.
+
+The page fills `height: 100%`, not `100vh`. On Android Chrome, `100vh` is the height with the address bar hidden. Since the page itself never scrolls, the bar never hides, and a `100vh` page pushed the tab bar below the screen. Version 0.1 had exactly this bug.
 
 **Under the hood.** Plain DOM built with a tiny `h(tag, attrs, children)` helper; text always goes in with `textContent`, so a product name can never inject HTML. The items store is cached in two `Map`s (by id and by code) so a scan finds its item without waiting for IndexedDB. The cart is an array of entries, and each entry keeps its own `<li>` in a `Map` (keyed rendering): `renderCart()` changes only the text that differs, such as one quantity, one amount and the SAVE total, and moves at most one line. It never touches the camera. CSS `contain` on the cart lines, the main area and the bars keeps the phone's layout work local. During the build, rebuilding every line on each tap made Chrome re-shape all the Telugu text. At 6× CPU slowdown that cost about 250 ms a tap; keyed rendering brought it under 30 ms. One `<video>` element moves between camera slots (Bill, Stock In, Add sheets), and `updateCamera()` decides from the current tab and sheet whether the camera runs, or keeps its preview with detection paused (keypad open). All maths is called from `core.js`.
 
@@ -109,7 +111,7 @@ Run the unit tests with `node --test` and the browser tests with `npx playwright
 **Where bugs would hide.**
 - Forgetting to bump `VERSION` (in both `sw.js` and `js/app.js`) after changing a file: phones keep serving the old file forever. A test checks the two match and that every app file is in the list.
 - A file missing from `FILES` works online and breaks offline.
-- An update appears only on the launch after the one that downloaded it.
+- An update appears only on the launch after the one that downloaded it. The app checks for one each time it comes to the front (`reg.update()`) and shows the blue "New version ready" banner once it has downloaded.
 
 **Questions.**
 1. You fix a typo in `app.css` and push. What exactly must you change so the shop phone gets it?

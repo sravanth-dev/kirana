@@ -5,6 +5,15 @@
 - Code sheet to print: https://sravanth-dev.github.io/kirana/code-sheet.pdf (also `code-sheet.pdf` in the repo)
 - Repo: https://github.com/sravanth-dev/kirana (public, Pages from `main`, root folder)
 
+## Version 0.2 (after the first run)
+
+- **Fixed: only the Bill screen was reachable on a phone.** The page was sized with `100vh` and never scrolls. On Android Chrome `100vh` is taller than the visible area while the address bar shows, so the tab bar sat below the bottom edge of the screen. The page now uses `height: 100%`. A new test checks the tab bar and SAVE stay on screen at heights from 480 to 851 px.
+- **Fixed:** the disabled "Undo last bill" button looked active.
+- **Added:** a red "Backup not done today" banner on every screen while there is data and no backup today; tapping it makes the backup.
+- **Added:** a blue "New version ready" banner when an update has downloaded. The app checks for updates each time it comes to the front.
+- **Added:** unexpected errors show as a message on screen; Today shows the free space Chrome allows the app; "Storage protected: no" shows in red.
+- **Speed test not rerun at full power:** during this session the laptop was on battery with its CPU at 1.4 GHz. Chrome's 6× slowdown multiplies the laptop's own speed, so the test failed with taps of 40–200 ms. Version 0.1's code, which passed at 5–29 ms on mains power earlier, failed the same way on battery, so the cause is the power state, not the code. Rerun with the laptop plugged in: `npx playwright test tests/offline.spec.js`. The 100 ms limit is unchanged.
+
 Every phase passed and nothing is blocked. All of section 6's numbers matched on the first run; none of them looked wrong.
 
 ## Phases

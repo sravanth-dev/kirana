@@ -12,7 +12,7 @@ import {
 import { openKirana } from './db.js';
 import { Scanner, beep, unlockAudio } from './scanner.js';
 
-export const VERSION = '0.1.0';
+export const VERSION = '0.2.0';
 const SHORT_VERSION = 'v' + VERSION.split('.').slice(0, 2).join('.');
 
 const params = new URLSearchParams(location.search);
@@ -320,6 +320,7 @@ async function saveBill() {
     cart = cart.filter((e) => saved.indexOf(e) < 0); // keep anything scanned while saving
     await loadItems();
     toast('Saved ' + formatPrice(ev.total));
+    updateBackupBanner();
   } catch (err) {
     toast('Not saved: ' + err.message);
   } finally {
@@ -512,6 +513,7 @@ function openItemForm(opts) {
       putItem(it);
       closeSheet();
       toast(editing ? 'Item saved' : 'Registered ' + label(it));
+      updateBackupBanner();
       if (tab === 'items') renderItems();
       if (opts.onSaved) opts.onSaved(it);
     } catch (e) {
@@ -645,6 +647,7 @@ function renderStockIn() {
       renderStockIn();
       updateCamera();
       toast('Saved: ' + label(r.item) + ' ' + formatQtyShort(r.item.stock, r.item.unit) + ', ' + formatRupees(r.item.avg_cost));
+      updateBackupBanner();
     } catch (e) {
       err.textContent = e.message;
       saveBtn.disabled = false;
@@ -748,7 +751,8 @@ async function renderTodayExtras(s) {
     undoBtn, undoNote,
     h('div', { 'data-testid': 't-backup', class: age.red ? 'red' : '', text: 'Last backup: ' + age.text }),
     backupBtn,
-    h('div', { 'data-testid': 't-storage', text: 'Storage protected: ' + storageProtected }),
+    h('div', { 'data-testid': 't-storage', class: storageProtected === 'yes' ? '' : 'red', text: 'Storage protected: ' + storageProtected }),
+    h('div', { 'data-testid': 't-space', text: await spaceText() }),
     h('div', { 'data-testid': 't-version', class: 'muted', text: SHORT_VERSION + ' · ' + counts.items + ' items, ' + counts.events + ' records' }));
   if (!counts.items && !counts.events) {
     const file = h('input', { type: 'file', accept: '.txt,.json,text/plain,application/json', 'data-testid': 'restore-file' });
@@ -818,8 +822,49 @@ async function backupNow() {
 
 function markBackedUp(data) {
   localStorage.setItem('kirana.lastBackup', String(Date.now()));
+  updateBackupBanner();
   toast('Backup: ' + data.items.length + ' items, ' + data.events.length + ' records');
 }
+
+// Red banner on every screen while today's backup is not done and there is data to lose.
+async function updateBackupBanner() {
+  const b = $('backup-banner');
+  if (!K) return;
+  const last = Number(localStorage.getItem('kirana.lastBackup') || 0);
+  const c = await K.counts();
+  b.hidden = !(c.items || c.events) || (last && localDay(last) === localDay(Date.now()));
+}
+
+// Free space Chrome allows this app, roughly what is left on the phone.
+async function spaceText() {
+  try {
+    if (!navigator.storage || !navigator.storage.estimate) return '';
+    const e = await navigator.storage.estimate();
+    const mb = (n) => Math.round(n / (1024 * 1024));
+    const free = mb(e.quota - e.usage);
+    return 'Data ' + mb(e.usage) + ' MB · free for the app ' + (free >= 1024 ? Math.floor(free / 1024) + ' GB' : free + ' MB');
+  } catch (e) { return ''; }
+}
+
+// A new version installs in the background (sw.js has no skipWaiting). Say so, so the
+// shop knows to close and reopen the app at a quiet moment.
+function watchForUpdate(reg) {
+  const show = () => { if (navigator.serviceWorker.controller) $('update-banner').hidden = false; };
+  if (reg.waiting) show();
+  reg.addEventListener('updatefound', () => {
+    const w = reg.installing;
+    if (w) w.addEventListener('statechange', () => { if (w.state === 'installed') show(); });
+  });
+  // Check for a new version each time the app comes to the front.
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) reg.update().catch(() => {}); });
+}
+
+// Any unexpected error is shown, not swallowed: a silent failure at the counter is worse.
+window.addEventListener('error', (e) => { if (e && e.message) toast('Error: ' + e.message); });
+window.addEventListener('unhandledrejection', (e) => {
+  const r = e && e.reason;
+  toast('Error: ' + ((r && r.message) || String(r)));
+});
 
 // Ask Chrome to protect the storage, and show its answer.
 let storageProtected = 'checking…';
@@ -884,11 +929,14 @@ async function boot() {
   document.addEventListener('pointerdown', unlockAudio, { once: true });
 
   if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('sw.js').catch(() => { /* the app still works online */ });
+    navigator.serviceWorker.register('sw.js').then(watchForUpdate).catch(() => { /* the app still works online */ });
   }
   K = await openKirana();
   await loadItems();
   await protectStorage();
+  $('backup-banner').addEventListener('click', () => backupNow().then(() => { if (tab === 'today') renderToday(); }));
+  $('update-banner').addEventListener('click', () => toast('Close the app from recent apps, then open it again'));
+  updateBackupBanner();
 
   scanner = new Scanner({ video: $('video'), onCode: onCode, onState: setCamStatus });
   document.addEventListener('visibilitychange', () => { if (!NOCAM) scanner.onVisibility(); });
