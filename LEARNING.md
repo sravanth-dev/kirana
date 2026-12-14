@@ -1,0 +1,118 @@
+# Learning the Kirana code
+
+The app was built hands-free, so this file is how you take it back. For each module: what it does, how it works under the hood, an ECE analogy, where its bugs would hide, three questions to answer **without looking at the code**, and one small change to make by hand. Do them within a day or two of the run, then check your answers against the code.
+
+Run the unit tests with `node --test` and the browser tests with `npx playwright test`. Serve the app locally with `node tools/serve.mjs 8080` and open http://localhost:8080/kirana/.
+
+---
+
+## 1. core.js: the money maths
+
+**What it does.** Every number in the app: line amounts, selling by rupees, line cost, bill rounding, the moving average with its reset rule, voids, replaying events, day totals, parsing what is typed and formatting rupees in Indian style. No DOM and no database, so Node can test it directly.
+
+**Under the hood.** Money is integer paise; quantities are integer pieces, grams or millilitres. Prices for loose goods are per kg, so `per` is 1000 for grams. Every division goes through `roundDiv(n, d)`, which computes `floor((2n + d) / 2d)`: nearest integer, halves up, using only integer operations. Typed text such as `"0.750"` is parsed digit by digit (`parseDecimal`) so a float never appears. `applyEvent` is the single definition of how an event moves stock and average cost; the database uses the same rules when it writes and `replay` uses it when it rebuilds.
+
+**ECE analogy.** Fixed-point DSP. You pick a scale (paise, grams) once, do all arithmetic as integers, and quantise once at the output. The rounding in `roundDiv` is the quantiser; the moving average is a first-order filter whose state is (stock, avg_cost). Conservation of cost is KCL at a node: opening value + purchases = cost of goods sold + closing value.
+
+**Where bugs would hide.**
+- Negative numbers in `roundDiv`: halves go towards +infinity, so −1.5 becomes −1, not −2.
+- The reset rule: at stock ≤ 0 the blend formula divides by a small or negative number. Any new code that changes stock must go through `purchaseResult` or `applyEvent`.
+- `-0`: negating 0 in JavaScript gives −0, which `deepEqual` treats as different from 0. `voidOf` uses `0 - v` for that reason.
+- Formatting: `Intl.NumberFormat('en-IN')` groups 1,23,45,678; only the rupee part goes through it, the paise are added as integers.
+
+**Questions (answer from memory).**
+1. Why does B7 sell 63 g for ₹25 and not 62 g? Which function decides?
+2. After P2, why is the biscuit average ₹9.00 and not a blend of ₹8.50 and ₹9.00?
+3. Why does the conservation check end ₹1.00 short, and why is that not a bug?
+
+**Change it yourself.** Bills round to the nearest rupee (`billTotals`). Add a second function that rounds to the nearest 50 paise, write a test for it in `tests/core.test.js` first (₹81.30 → ₹81.50), then make it pass. Don't wire it into the app.
+
+---
+
+## 2. db.js: the database
+
+**What it does.** Opens IndexedDB database `kirana` with two stores. `events` is an append-only log (opening, sale, purchase, void) and the source of truth; `items` is a cache of each product's current state. Functions: `findByCode`, `addItem`, `updateItem`, `addCode`, `listItems`, `saveSale`, `addPurchase`, `lastSale`, `undoLastSale`, `eventsForDay`, `exportAll`, `importAll`, `rebuildFromEvents`.
+
+**Under the hood.** A 50-line promise wrapper: `req()` turns a request into a promise, `txDone()` resolves when a transaction commits, and `inTx()` runs a function inside one transaction and rolls it all back if anything throws. `items` has a multiEntry unique index on `codes`, so an item with two barcodes is filed under both, and a code can never belong to two items. `events` uses an autoIncrement `seq` for order and a unique `uid` for identity across phones. A sale reads each item, computes the lines with the item's current price and cost (frozen into the line), updates stock and appends the event, all in one read-write transaction.
+
+**ECE analogy.** The event log is a write-ahead log, and `items` is a cache in front of it. `rebuildFromEvents` is a cache-coherence check: replay the log from reset and compare against the cache. The multiEntry codes index is a content-addressable memory: give it any code, get the item.
+
+**Where bugs would hide.**
+- The classic trap: a transaction commits itself when nothing is queued for it. Awaiting a `fetch`, a timer or user input inside `inTx` makes it commit early, and the next request throws `TransactionInactiveError`. Only await IndexedDB requests inside.
+- Restore keeps each event's `seq`; new events must continue after the highest one (a test checks seq 17 after restoring 16).
+- `updateItem` deliberately ignores `stock` and `avg_cost`; changing them there would make the cache disagree with the log.
+
+**Questions.**
+1. If the phone dies halfway through saving a 5-line bill, what is in the database afterwards?
+2. Why does the sale line store `price` and `cost`, when the item already has `sell` and `avg_cost`?
+3. What stops two different items from both owning barcode 8901234567890?
+
+**Change it yourself.** Add a function `salesForItem(id, day)` that returns the sale lines for one item on one day, using the `day` index and filtering lines in JavaScript. Write the test first in `tests/db.test.js` with fake-indexeddb: after the day script, Biscuit has 3 lines (B1, B6 and B8).
+
+---
+
+## 3. scanner.js (and detector.js): the camera
+
+**What it does.** Opens the rear camera, hands frames to a barcode detector about 5 times a second, picks the code nearest the centre, counts it once per arrival, beeps and vibrates. `detector.js` uses Chrome's built-in `BarcodeDetector` when the phone has one, else the ZXing WebAssembly polyfill from `vendor/`, whose `.wasm` file is served from the app itself so it works offline.
+
+**Under the hood.** The loop is `setTimeout → await detect(video) → handle → setTimeout`, so a new detection only starts after the previous one has finished; the next delay is `200 ms − time taken`. `pickNearest` measures each code's centre against the frame centre. `Rearm` remembers when each code was last seen; a code counts only if it was unseen for more than 1 s. 12-digit UPC-A codes get a leading 0 to become EAN-13. The camera stops after 2 minutes without a scan, and whenever the page is hidden. With `?test=1`, `window.__scan(code)` feeds the same `handle()` path as a camera frame.
+
+**ECE analogy.** Sampling plus edge detection with debounce, like reading a push-button: sample at 5 Hz, trigger on the rising edge (code appears), ignore the level (code stays), and re-arm only after the input has been low for 1 s.
+
+**Where bugs would hide.**
+- Missed frames on a packet held still: if the detector misses it for more than 1 s, it is added twice. `REARM_MS` is the knob.
+- Two `detect()` calls at once would double the CPU load on an old phone; the `busy` flag and the scheduling after `await` prevent it.
+- Moving the `<video>` element between screens pauses it; `updateCamera` calls `play()` again.
+- The built-in detector may support only some formats; the scan test lists them.
+
+**Questions.**
+1. A packet is held in front of the camera for 5 seconds. How many times is it added, and why?
+2. Why is the sampling 5 times a second and not as fast as possible?
+3. Where does the `.wasm` file come from when the phone is in airplane mode?
+
+**Change it yourself.** Make the re-arm time a URL parameter for tuning in the shop: `?rearm=1500` sets `REARM_MS` for that session. Add a unit test that a `Rearm(1500)` does not re-count after 1.2 s.
+
+---
+
+## 4. app.js: the screens
+
+**What it does.** The four tabs (Bill, Stock In, Items, Today), the bottom bar, and the sheets: keypad, unknown code, item form, search, add-by-scan and add-barcode. Backup, restore, undo and the storage protection line live on Today.
+
+**Under the hood.** Plain DOM built with a tiny `h(tag, attrs, children)` helper; text always goes in with `textContent`, so a product name can never inject HTML. The items store is cached in two `Map`s (by id and by code) so a scan finds its item without waiting for IndexedDB. The cart is an array of entries; `renderCart()` redraws only the cart list and the SAVE button, never the camera. One `<video>` element moves between camera slots (Bill, Stock In, Add sheets), and `updateCamera()` decides from the current tab and sheet whether the camera runs, or keeps its preview with detection paused (keypad open). All maths is called from `core.js`.
+
+**ECE analogy.** A state machine: (tab, sheet, stockItem) is the state, scans and taps are inputs, and `updateCamera()` is the output decoder that drives the camera enable line.
+
+**Where bugs would hide.**
+- Stale cache: after a save the code reloads the item `Map`s; forgetting that shows old stock.
+- The keypad's input limits (3 decimals for kg, 2 for rupees, none for counts).
+- Two quick taps on SAVE: the `saving` flag blocks the second.
+- Labels: the Telugu words are placeholders.
+
+**Questions.**
+1. While the keypad is open on the Bill screen, the camera preview still shows. Why are scans ignored?
+2. What happens when a registered loose item (Sugar, K01) is scanned on the Bill screen, step by step?
+3. Why is the undo a two-tap button instead of a confirmation pop-up?
+
+**Change it yourself.** Replace the placeholder Telugu labels in the `L` table at the top of `app.js` with your parents' own words. Then add a label for "Last backup" and use it on the Today screen.
+
+---
+
+## 5. sw.js: the service worker
+
+**What it does.** Makes the app open and work with no internet. On install it downloads every app file (including `vendor/` and the icons) into a cache named after the version; on every request it answers from that cache first.
+
+**Under the hood.** `install` fills cache `kirana-v0.1.0`; `activate` deletes older `kirana-*` caches and claims open pages; `fetch` looks up the request in the cache (ignoring `?test=1` style query strings) and only goes to the network on a miss. There is no `skipWaiting()`: when you push a new version, the phone downloads it in the background the next time it is online, and the new worker takes over only after every Kirana window has closed, so an update never lands in the middle of a bill.
+
+**ECE analogy.** A cache in front of slow memory: a hit is served instantly, a miss goes to main memory (the network). Changing the version number is a cache flush.
+
+**Where bugs would hide.**
+- Forgetting to bump `VERSION` (in both `sw.js` and `js/app.js`) after changing a file: phones keep serving the old file forever. A test checks the two match and that every app file is in the list.
+- A file missing from `FILES` works online and breaks offline.
+- An update appears only on the launch after the one that downloaded it.
+
+**Questions.**
+1. You fix a typo in `app.css` and push. What exactly must you change so the shop phone gets it?
+2. Why would `skipWaiting()` be dangerous in a billing app?
+3. The phone is offline and someone opens `index.html?test=1`. Which file does the service worker return?
+
+**Change it yourself.** Bump the version to 0.1.1 in both files, change the header colour in `css/app.css`, push, then watch your phone pick it up: open the app online, close it, open it again.

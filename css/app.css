@@ -37,7 +37,10 @@ input[type=text], input[type=search], input:not([type]) {
 header#top { display: flex; justify-content: space-between; align-items: center; padding: 2px 10px; border-bottom: 2px solid #000; min-height: 40px; }
 header#top .date { font-weight: 700; font-size: 20px; }
 
-main { flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+main { flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch; contain: strict; }
+/* Containment: a change inside one box never makes the phone lay out the others. */
+header#top, #billbar, nav#tabs { contain: layout paint; }
+#cart li { contain: layout paint; }
 .screen { padding: 0 0 8px; }
 
 /* camera */

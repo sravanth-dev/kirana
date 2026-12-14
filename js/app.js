@@ -232,37 +232,64 @@ function cartLines() {
   });
 }
 
+// Keyed rendering: each cart entry keeps its own <li>. A tap or scan changes only the
+// text that differs (one quantity, one amount, the SAVE total) and moves at most one
+// line, so the phone lays out a few words instead of the whole cart.
+const lineEls = new Map(); // entry key -> { li, qty, amt }
+
+function buildLine(e, item) {
+  let left, qtyBox, qtyEl = null;
+  if (e.quick != null) {
+    left = h('span', { class: 'name' }, bi('other'), e.code ? h('span', { class: 'en muted', text: e.code }) : null);
+    qtyBox = h('span', { class: 'qty' });
+  } else if (item.unit === 'pc') {
+    left = nameOf(item);
+    qtyEl = h('button', { type: 'button', class: 'q', 'data-testid': 'qty', onclick: () => typeQty(e) });
+    qtyBox = h('span', { class: 'qty' },
+      h('button', { type: 'button', 'aria-label': 'minus', 'data-testid': 'minus', onclick: () => changeQty(e, -1) }, '−'),
+      qtyEl,
+      h('button', { type: 'button', 'aria-label': 'plus', 'data-testid': 'plus', onclick: () => changeQty(e, 1) }, '+'));
+  } else {
+    left = nameOf(item);
+    qtyEl = h('span', { class: 'q', 'data-testid': 'qty' });
+    qtyBox = h('span', { class: 'qty' }, qtyEl);
+  }
+  const amt = h('span', { class: 'amt', 'data-testid': 'amount' });
+  const li = h('li', { 'data-key': e.key, 'data-testid': 'line' }, left, qtyBox, amt,
+    h('button', { type: 'button', class: 'x', 'aria-label': 'remove', 'data-testid': 'remove', onclick: () => removeLine(e) }, '✕'));
+  return { li: li, qty: qtyEl, amt: amt };
+}
+
+function setText(el, text) {
+  if (el && el.textContent !== text) el.textContent = text;
+}
+
 function renderCart() {
-  const ul = clear($('cart'));
+  const ul = $('cart');
   const rows = cartLines();
+  const keep = new Set();
+  let prev = null;
   for (const r of rows) {
     const e = r.e;
-    let left, qty;
-    if (e.quick != null) {
-      left = h('span', { class: 'name' }, bi('other'), e.code ? h('span', { class: 'en muted', text: e.code }) : null);
-      qty = h('span', { class: 'qty' });
-    } else if (r.item.unit === 'pc') {
-      left = nameOf(r.item);
-      qty = h('span', { class: 'qty' },
-        h('button', { type: 'button', 'aria-label': 'minus', 'data-testid': 'minus', onclick: () => changeQty(e, -1) }, '−'),
-        h('button', { type: 'button', class: 'q', 'data-testid': 'qty', onclick: () => typeQty(e) }, String(e.qty)),
-        h('button', { type: 'button', 'aria-label': 'plus', 'data-testid': 'plus', onclick: () => changeQty(e, 1) }, '+'));
-    } else {
-      left = nameOf(r.item);
-      qty = h('span', { class: 'qty' }, h('span', { class: 'q', 'data-testid': 'qty', text: formatQty(e.qty, r.item.unit) }));
-    }
-    ul.appendChild(h('li', { 'data-key': e.key, 'data-testid': 'line' },
-      left, qty,
-      h('span', { class: 'amt', 'data-testid': 'amount', text: formatRupees(r.line.amount) }),
-      h('button', { type: 'button', class: 'x', 'aria-label': 'remove', 'data-testid': 'remove', onclick: () => removeLine(e) }, '✕')));
+    keep.add(e.key);
+    let els = lineEls.get(e.key);
+    if (!els) { els = buildLine(e, r.item); lineEls.set(e.key, els); }
+    if (els.qty) setText(els.qty, r.item.unit === 'pc' ? String(e.qty) : formatQty(e.qty, r.item.unit));
+    setText(els.amt, formatRupees(r.line.amount));
+    const want = prev ? prev.nextSibling : ul.firstChild;
+    if (want !== els.li) ul.insertBefore(els.li, want);
+    prev = els.li;
   }
-  $('cart-empty').textContent = rows.length ? '' : 'Scan an item to start a bill';
+  lineEls.forEach((els, key) => {
+    if (!keep.has(key)) { if (els.li.parentNode) els.li.parentNode.removeChild(els.li); lineEls.delete(key); }
+  });
+  setText($('cart-empty'), rows.length ? '' : 'Scan an item to start a bill');
   const t = billTotals(rows.map((r) => r.line));
   const save = $('btn-save');
-  clear(save).appendChild(document.createTextNode(L.save[1] + '  ' + formatPrice(t.total)));
+  setText(save, L.save[1] + '  ' + formatPrice(t.total));
   save.disabled = rows.length === 0 || saving;
   save.setAttribute('data-total', String(t.total));
-  $('roundline').textContent = t.round ? formatRupees(t.sub) + (t.round > 0 ? ' + ' : ' − ') + formatRupees(Math.abs(t.round)) + ' round' : '';
+  setText($('roundline'), t.round ? formatRupees(t.sub) + (t.round > 0 ? ' + ' : ' − ') + formatRupees(Math.abs(t.round)) + ' round' : '');
 }
 
 function changeQty(e, d) {

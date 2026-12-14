@@ -9,6 +9,6 @@ Hands-free build of SPEC.md section 5. On a resume, start at the first unticked 
 - [x] 5. Scanner — node --test: tests/scanner.test.js passes
 - [x] 6. Screens — tests/day.spec.js: day script through the screens, 2 tests pass
 - [x] 7. Backup, restore, undo — tests/backup.spec.js passes; db undo/import unit test passes
-- [ ] 8. Offline
+- [x] 8. Offline — tests/offline.spec.js: offline reload + bill, and taps ≤ 29 ms at 6× CPU (limit 100)
 - [ ] 9. Live
 - [ ] 10. Handoff
