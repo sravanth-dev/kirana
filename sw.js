@@ -4,7 +4,7 @@
 // over on the next launch (no skipWaiting), so an update never lands in the middle of a bill.
 // Keep VERSION equal to VERSION in js/app.js (a test checks it).
 
-const VERSION = '0.2.0';
+const VERSION = '0.3.0';
 const CACHE = 'kirana-v' + VERSION;
 const FILES = [
   './',
@@ -17,6 +17,8 @@ const FILES = [
   'js/db.js',
   'js/scanner.js',
   'js/detector.js',
+  'js/drive.js',
+  'js/config.js',
   'vendor/barcode-detector-ponyfill.js',
   'vendor/zxing_reader.wasm',
   'icons/icon-192.png',

@@ -5,6 +5,29 @@
 - Code sheet to print: https://sravanth-dev.github.io/kirana/code-sheet.pdf (also `code-sheet.pdf` in the repo)
 - Repo: https://github.com/sravanth-dev/kirana (public, Pages from `main`, root folder)
 
+## Google Drive backup (version 0.3): one step left for you
+
+The app can now back up to your family's Google Drive and restore from it on a new phone. It stays switched off until `js/config.js` holds a Google "OAuth client ID". Only the owner of the Google account can create one, in about 10 minutes:
+
+1. Open https://console.cloud.google.com/ signed in with the Google account the backups should go to (the shop's, or yours). Create a project named **Kirana** (project picker at the top → New project).
+2. Turn on the Drive API: https://console.cloud.google.com/apis/library/drive.googleapis.com → **Enable**.
+3. Open **Google Auth Platform** (APIs & Services → OAuth consent screen) → **Get started**. App name **Kirana**, your email as support and contact email, Audience **External** → Create.
+4. **Data access** → Add or remove scopes → tick `.../auth/drive.file` ("See, edit, create and delete only the specific Google Drive files you use with this app") → Update → Save.
+5. **Audience** → **Publish app**. `drive.file` is a non-sensitive scope, so Google does not review the app. (Or leave it in Testing and add every Google account that will back up as a test user. In Testing, Google may ask for permission again every 7 days.)
+6. **Clients** → Create client → Application type **Web application**, name **Kirana web**. Under **Authorized JavaScript origins** add `https://sravanth-dev.github.io` and `http://localhost:8080` → Create.
+7. Copy the **Client ID** (it ends in `.apps.googleusercontent.com`) and send it to me. It is not a secret: Google only accepts it from the two addresses above, so it can sit in the public repo. Or do it yourself: paste it into `js/config.js`, change the version to 0.3.1 in both `js/app.js` and `sw.js`, and push.
+
+Once it is in:
+
+- **BACKUP NOW to Google Drive** on Today, and the red "Backup not done today" banner, upload a backup into a Drive folder named **Kirana backups**. The first time, Google opens a small window to choose the account and allow access. After that it is one tap and the window closes by itself.
+- It cannot run with no tap at all. Without a server of its own, Google only gives a web app access right after a person taps.
+- The newest 30 backups are kept; older ones go to Drive's trash, which Google empties after 30 days.
+- With no internet, or if the sign-in window is closed, the app saves a backup file instead, as before.
+- **Restore from Google Drive** shows on Today only while the app is empty (a new phone, or Chrome's data cleared). It restores the newest backup.
+- The app can see only the files it made itself, never anything else in that Drive.
+- **Size limit to watch:** each backup holds the whole history in one upload. That upload method is meant for files up to 5 MB. Today shows "Data … MB"; when it nears 5 MB (likely after a year or more), the upload should switch to Google's resumable method.
+- Tested here against a fake Google sign-in and a fake Drive: backup, keeping 30, restore on a fresh phone, and the fallback to a file all pass. The real sign-in can only be tried once the client ID exists, so make one real backup and one real restore on a spare browser before your parents rely on it.
+
 ## Version 0.2 (after the first run)
 
 - **Fixed: only the Bill screen was reachable on a phone.** The page was sized with `100vh` and never scrolls. On Android Chrome `100vh` is taller than the visible area while the address bar shows, so the tab bar sat below the bottom edge of the screen. The page now uses `height: 100%`. A new test checks the tab bar and SAVE stay on screen at heights from 480 to 851 px.
@@ -12,7 +35,7 @@
 - **Added:** a red "Backup not done today" banner on every screen while there is data and no backup today; tapping it makes the backup.
 - **Added:** a blue "New version ready" banner when an update has downloaded. The app checks for updates each time it comes to the front.
 - **Added:** unexpected errors show as a message on screen; Today shows the free space Chrome allows the app; "Storage protected: no" shows in red.
-- **Speed test not rerun at full power:** during this session the laptop was on battery with its CPU at 1.4 GHz. Chrome's 6× slowdown multiplies the laptop's own speed, so the test failed with taps of 40–200 ms. Version 0.1's code, which passed at 5–29 ms on mains power earlier, failed the same way on battery, so the cause is the power state, not the code. Rerun with the laptop plugged in: `npx playwright test tests/offline.spec.js`. The 100 ms limit is unchanged.
+- **Speed test and battery:** while the laptop ran on battery with its CPU at 1.4 GHz, the 6× test was unreliable (40–200 ms), and version 0.1's code failed the same way. With version 0.3 it passed again (slowest tap 49 ms). If it ever fails, plug the laptop in before suspecting the code: Chrome's 6× slowdown multiplies the laptop's own speed.
 
 Every phase passed and nothing is blocked. All of section 6's numbers matched on the first run; none of them looked wrong.
 

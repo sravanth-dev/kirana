@@ -11,8 +11,9 @@ import {
 } from './core.js';
 import { openKirana } from './db.js';
 import { Scanner, beep, unlockAudio } from './scanner.js';
+import { driveEnabled, preloadGoogle, getToken, uploadBackup, latestBackup, downloadBackup } from './drive.js';
 
-export const VERSION = '0.2.0';
+export const VERSION = '0.3.0';
 const SHORT_VERSION = 'v' + VERSION.split('.').slice(0, 2).join('.');
 
 const params = new URLSearchParams(location.search);
@@ -44,6 +45,7 @@ const L = {
   kg: ['కిలో', 'Kg'],
   litre: ['లీటరు', 'Litre'],
   backup: ['బ్యాకప్', 'BACKUP NOW'],
+  backupDrive: ['బ్యాకప్', 'BACKUP NOW to Google Drive'],
   undo: ['చివరి బిల్లు రద్దు', 'Undo last bill'],
 };
 
@@ -745,12 +747,17 @@ async function renderTodayExtras(s) {
   const lastBackup = Number(localStorage.getItem('kirana.lastBackup') || 0);
   const age = backupAge(lastBackup);
   const counts = await K.counts();
-  const backupBtn = h('button', { type: 'button', class: 'primary', 'data-testid': 'backup' }, bi('backup'));
+  const where = localStorage.getItem('kirana.lastBackupWhere');
+  const backupBtn = h('button', { type: 'button', class: 'primary', 'data-testid': 'backup' },
+    driveEnabled() ? bi('backupDrive') : bi('backup'));
   backupBtn.addEventListener('click', () => backupNow().then(() => renderToday()));
+  const fileBtn = driveEnabled()
+    ? h('button', { type: 'button', 'data-testid': 'backup-file', onclick: () => backupFile().then(() => renderToday()) }, 'Save a backup file instead')
+    : null;
   const sect = h('div', { class: 'section' },
     undoBtn, undoNote,
-    h('div', { 'data-testid': 't-backup', class: age.red ? 'red' : '', text: 'Last backup: ' + age.text }),
-    backupBtn,
+    h('div', { 'data-testid': 't-backup', class: age.red ? 'red' : '', text: 'Last backup: ' + age.text + (lastBackup && where ? ' (' + where + ')' : '') }),
+    backupBtn, fileBtn,
     h('div', { 'data-testid': 't-storage', class: storageProtected === 'yes' ? '' : 'red', text: 'Storage protected: ' + storageProtected }),
     h('div', { 'data-testid': 't-space', text: await spaceText() }),
     h('div', { 'data-testid': 't-version', class: 'muted', text: SHORT_VERSION + ' · ' + counts.items + ' items, ' + counts.events + ' records' }));
@@ -771,6 +778,23 @@ async function renderTodayExtras(s) {
         msg.className = 'err';
       }
     });
+    if (driveEnabled()) {
+      sect.appendChild(h('button', { type: 'button', 'data-testid': 'restore-drive', onclick: async () => {
+        msg.textContent = '';
+        try {
+          await getToken(); // first, while the tap still counts
+          const f = await latestBackup();
+          if (!f) { msg.textContent = 'No backup found in this Google account'; msg.className = 'err'; return; }
+          const r = await K.importAll(JSON.parse(await downloadBackup(f.id)));
+          await loadItems();
+          toast('Restored ' + r.items + ' items, ' + r.events + ' records from ' + f.name);
+          renderToday();
+        } catch (e) {
+          msg.textContent = 'Restore failed: ' + e.message;
+          msg.className = 'err';
+        }
+      } }, 'Restore from Google Drive'));
+    }
     sect.appendChild(h('label', { class: 'stack' }, h('span', { text: 'Restore from a backup file (only on an empty app)' }), file));
     sect.appendChild(msg);
   }
@@ -791,10 +815,31 @@ function backupName() {
   return 'kirana-backup-' + localDay(d.getTime()) + '-' + p(d.getHours()) + p(d.getMinutes()) + '.txt';
 }
 
-// BACKUP NOW: a .txt file holding JSON. Shared (to WhatsApp) when the phone allows sharing
-// that file, else downloaded. .json files are not shareable on Android; .txt is.
+// BACKUP NOW. With Google Drive set up (js/config.js), the backup goes to the shop's
+// Drive; if that fails (no internet, sign-in closed), a backup file is made instead.
 async function backupNow() {
+  if (!driveEnabled()) return backupFile();
+  try {
+    await getToken(); // first, while the tap still counts: Google may open its window
+  } catch (e) {
+    toast(e.message + ': making a backup file instead');
+    return backupFile();
+  }
   const data = await K.exportAll();
+  try {
+    const r = await uploadBackup(backupName(), JSON.stringify(data));
+    markBackedUp(data, 'Google Drive');
+    return r;
+  } catch (e) {
+    toast(e.message + ': making a backup file instead');
+    return backupFile(data);
+  }
+}
+
+// A backup file: a .txt file holding JSON. Shared (to WhatsApp) when the phone allows
+// sharing that file, else downloaded. .json files are not shareable on Android; .txt is.
+async function backupFile(given) {
+  const data = given || await K.exportAll();
   const text = JSON.stringify(data);
   const name = backupName();
   const blob = new Blob([text], { type: 'text/plain' });
@@ -804,7 +849,7 @@ async function backupNow() {
   if (!TEST && file && navigator.canShare && navigator.canShare({ files: [file] })) {
     try {
       await navigator.share({ files: [file], title: name, text: 'Kirana backup ' + localDay(Date.now()) });
-      markBackedUp(data);
+      markBackedUp(data, 'file');
       return;
     } catch (e) {
       if (e && e.name === 'AbortError') { toast('Backup not shared'); return; }
@@ -817,13 +862,14 @@ async function backupNow() {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 10000);
-  markBackedUp(data);
+  markBackedUp(data, 'file');
 }
 
-function markBackedUp(data) {
+function markBackedUp(data, where) {
   localStorage.setItem('kirana.lastBackup', String(Date.now()));
+  localStorage.setItem('kirana.lastBackupWhere', where);
   updateBackupBanner();
-  toast('Backup: ' + data.items.length + ' items, ' + data.events.length + ' records');
+  toast((where === 'Google Drive' ? 'Saved to Google Drive: ' : 'Backup: ') + data.items.length + ' items, ' + data.events.length + ' records');
 }
 
 // Red banner on every screen while today's backup is not done and there is data to lose.
@@ -937,6 +983,7 @@ async function boot() {
   $('backup-banner').addEventListener('click', () => backupNow().then(() => { if (tab === 'today') renderToday(); }));
   $('update-banner').addEventListener('click', () => toast('Close the app from recent apps, then open it again'));
   updateBackupBanner();
+  preloadGoogle();
 
   scanner = new Scanner({ video: $('video'), onCode: onCode, onState: setCamStatus });
   document.addEventListener('visibilitychange', () => { if (!NOCAM) scanner.onVisibility(); });

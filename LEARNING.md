@@ -119,3 +119,26 @@ The page fills `height: 100%`, not `100vh`. On Android Chrome, `100vh` is the he
 3. The phone is offline and someone opens `index.html?test=1`. Which file does the service worker return?
 
 **Change it yourself.** Bump the version to 0.1.1 in both files, change the header colour in `css/app.css`, push, then watch your phone pick it up: open the app online, close it, open it again.
+
+---
+
+## 6. drive.js: backup to Google Drive
+
+**What it does.** Uploads the same JSON backup that BACKUP NOW makes into a "Kirana backups" folder in the shop's Google Drive. It keeps the newest 30, and on an empty app it restores the newest one. It is switched on by `GOOGLE_CLIENT_ID` in `js/config.js`.
+
+**Under the hood.** Google Identity Services' token model: `initTokenClient` plus `requestAccessToken` open Google's sign-in window and return an access token that lasts about an hour. The token rides in an `Authorization: Bearer` header on plain `fetch` calls to the Drive REST API. Those calls find or create the folder, do one multipart upload (a JSON metadata part, then the backup text), list the folder newest first, and PATCH old files to `trashed: true`. The `drive.file` scope means the app can see only the files it made.
+
+**ECE analogy.** A gate pass. The client ID is the shop's registered vehicle number: public, but valid only at listed gates (the authorised origins). The token is a pass stamped for one hour. Uploading is a courier run that checks in at the gate with that pass.
+
+**Where bugs would hide.**
+- A browser allows a sign-in window only within a few seconds of a tap. That is why `backupNow` calls `getToken()` before anything else, and why the Google script is preloaded at start.
+- An expired token (401) or a deleted folder (404): both are handled, by asking for a new tap and by making a new folder.
+- File size: the multipart upload is meant for files up to 5 MB.
+- Testing mode in Google Cloud: permission may need to be given again every 7 days.
+
+**Questions.**
+1. Why can't the app back up by itself at 10 PM with no tap?
+2. The client ID is in a public repo. Why can't a stranger use it to read your Drive?
+3. Restore on a new phone: which backup does it pick, and what stops it from mixing into a phone that already has data?
+
+**Change it yourself.** Change `KEEP` from 30 to 60 in `js/drive.js`. In `tests/drive.spec.js`, change the fake Drive's 30 old backups to 60 and the expected count to match. Run `npx playwright test tests/drive.spec.js`.

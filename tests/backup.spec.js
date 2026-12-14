@@ -23,7 +23,7 @@ test('backup, restore in a fresh context, undo, add barcode', async ({ page, bro
   const types = {};
   for (const e of data.events) types[e.type] = (types[e.type] || 0) + 1;
   expect(types).toEqual({ opening: 5, sale: 8, purchase: 2 });
-  await expect(page.getByTestId('t-backup')).toHaveText(/^Last backup: today \d\d:\d\d$/);
+  await expect(page.getByTestId('t-backup')).toHaveText(/^Last backup: today \d\d:\d\d \(file\)$/);
   await expect(page.getByTestId('t-backup')).not.toHaveClass(/red/);
   await expect(page.getByTestId('restore-file')).toHaveCount(0); // not offered on a non-empty app
 
