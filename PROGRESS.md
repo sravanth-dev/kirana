@@ -2,11 +2,11 @@
 
 Hands-free build of SPEC.md section 5. On a resume, start at the first unticked phase.
 
-- [ ] 1. Setup
+- [x] 1. Setup — repo https://github.com/sravanth-dev/kirana, Pages https://sravanth-dev.github.io/kirana/
 - [ ] 2. Scan test and code sheet
-- [ ] 3. Money maths
-- [ ] 4. Database
-- [ ] 5. Scanner
+- [x] 3. Money maths — node --test: tests/core.test.js passes
+- [x] 4. Database — node --test: tests/db.test.js passes (fake-indexeddb)
+- [x] 5. Scanner — node --test: tests/scanner.test.js passes
 - [ ] 6. Screens
 - [ ] 7. Backup, restore, undo
 - [ ] 8. Offline
