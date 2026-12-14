@@ -89,15 +89,15 @@ export function purchaseResult(item, qty, paid) {
 // The void event for a sale: every line copied and negated (qty, amount, cost),
 // and the totals negated. "of" is the voided sale's uid.
 export function voidOf(sale) {
-  const neg = (v) => (v == null ? v : -v);
+  const neg = (v) => (v == null ? v : 0 - v); // 0 - v, so a zero stays 0 and never becomes -0
   const lines = sale.lines.map((l) => {
     const c = Object.assign({}, l);
-    if ('qty' in c) c.qty = -c.qty;
-    c.amount = -c.amount;
+    if ('qty' in c) c.qty = neg(c.qty);
+    c.amount = neg(c.amount);
     c.cost = neg(c.cost);
     return c;
   });
-  return { type: 'void', of: sale.uid, lines, sub: -sale.sub, round: -sale.round, total: -sale.total, cost: -sale.cost };
+  return { type: 'void', of: sale.uid, lines, sub: neg(sale.sub), round: neg(sale.round), total: neg(sale.total), cost: neg(sale.cost) };
 }
 
 // Apply one event to a state map { itemId: { stock, avg_cost } }. units: { itemId: unit }.

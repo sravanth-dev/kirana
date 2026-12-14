@@ -156,3 +156,29 @@ test('a failing bill writes nothing (one transaction)', async () => {
 test('uuid looks like a v4 uuid', () => {
   assert.match(uuid(), /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
 });
+
+test('undo B8 after P2, export and import into an empty database', async () => {
+  const k = await fresh();
+  const { ids, r } = await playDay(k);
+  assert.equal((await k.lastSale()).uid, r.B8.uid);
+  const v = await k.undoLastSale();
+  assert.equal(v.of, r.B8.uid);
+  const b = await k.getItem(ids.biscuit);
+  assert.deepEqual({ stock: b.stock, avg: b.avg_cost }, { stock: 44, avg: rs(8.75) });
+  assert.equal((await k.lastSale()).uid, r.B7.uid); // B8 is voided, so B7 is next
+  assert.equal((await k.rebuildFromEvents()).matches, true);
+
+  const data = await k.exportAll();
+  assert.equal(data.items.length, 5);
+  assert.equal(data.events.length, 16);
+  await assert.rejects(() => k.importAll(data), /only works on an empty app/);
+  const k2 = await openKirana({ factory: new IDBFactory(), name: 'kirana-restore', now });
+  const res = await k2.importAll(JSON.parse(JSON.stringify(data)));
+  assert.deepEqual(res, { items: 5, events: 16, skipped: 0 });
+  assert.deepEqual(await k2.exportAll().then((d) => [d.items, d.events]), [data.items, data.events]);
+  assert.equal((await k2.rebuildFromEvents()).matches, true);
+  // after a restore, new records continue after the restored seq numbers
+  const e = await k2.saveSale([{ quick: 500, code: null }]);
+  assert.equal(e.seq, 17);
+  k.close(); k2.close();
+});
