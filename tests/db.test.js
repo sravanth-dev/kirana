@@ -182,3 +182,35 @@ test('undo B8 after P2, export and import into an empty database', async () => {
   assert.equal(e.seq, 17);
   k.close(); k2.close();
 });
+
+test('delete an item: gone from lists, code free again, history and rebuild intact', async () => {
+  const k = await fresh();
+  const { ids } = await playDay(k);
+  const del = await k.deleteItem(ids.biscuit);
+  assert.equal(del.deleted, true);
+  assert.deepEqual(del.codes, []);
+  assert.deepEqual(del.old_codes, [CODES.biscuit]);
+  assert.equal((await k.listItems()).some((i) => i.id === ids.biscuit), false);
+  assert.equal((await k.listItems(true)).some((i) => i.id === ids.biscuit), true);
+  assert.equal(await k.findByCode(CODES.biscuit), null);
+  const again = await k.addItem({ code: CODES.biscuit, en: 'Biscuit new pack', unit: 'pc', sell: 1200, cost: 1000, stock: 12 });
+  assert.equal((await k.findByCode(CODES.biscuit)).id, again.id);
+  const rb = await k.rebuildFromEvents();
+  assert.equal(rb.matches, true, JSON.stringify(rb.diffs));
+  assert.equal((await k.eventsForDay(TODAY)).filter((e) => e.type === 'sale').length, 8); // bills untouched
+  k.close();
+});
+
+test('correct the buying price: one cost event, stock unchanged, next sale uses it', async () => {
+  const k = await fresh();
+  const { ids } = await playDay(k);
+  const r = await k.setCost(ids.oil, rs(140));
+  assert.equal(r.item.avg_cost, rs(140));
+  assert.equal(r.item.stock, 8);
+  assert.deepEqual([r.event.type, r.event.avg_before, r.event.avg_after, r.event.value_change], ['cost', rs(136.25), rs(140), rs(30)]);
+  assert.equal((await k.rebuildFromEvents()).matches, true);
+  const sale = await k.saveSale([{ item: ids.oil, qty: 2 }]);
+  assert.equal(sale.cost, rs(280));
+  await assert.rejects(() => k.setCost(ids.oil, 12.5), /integer paise/);
+  k.close();
+});

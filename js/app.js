@@ -7,13 +7,13 @@
 import {
   itemLine, billTotals, qtyForAmount, lineAmount, purchaseResult, unitCost, dayTotals, perOf,
   parseKg, parseRupees, parseDecimal, formatRupees, formatPrice, formatQty, formatQtyShort,
-  formatAmountQty, localDay, normalizeCode,
+  formatAmountQty, localDay, normalizeCode, stockValue, roundDiv,
 } from './core.js';
 import { openKirana } from './db.js';
 import { Scanner, beep, unlockAudio } from './scanner.js';
 import { driveEnabled, preloadGoogle, getToken, uploadBackup, latestBackup, downloadBackup } from './drive.js';
 
-export const VERSION = '0.3.0';
+export const VERSION = '0.4.0';
 const SHORT_VERSION = 'v' + VERSION.split('.').slice(0, 2).join('.');
 
 const params = new URLSearchParams(location.search);
@@ -47,6 +47,8 @@ const L = {
   backup: ['బ్యాకప్', 'BACKUP NOW'],
   backupDrive: ['బ్యాకప్', 'BACKUP NOW to Google Drive'],
   undo: ['చివరి బిల్లు రద్దు', 'Undo last bill'],
+  delete: ['తొలగించు', 'Delete'],
+  deleteConfirm: ['మళ్ళీ నొక్కండి', 'Tap again'],
 };
 
 // ---- tiny DOM helpers ----
@@ -475,6 +477,21 @@ function openItemForm(opts) {
   const sell = h('input', { inputmode: 'decimal', 'data-testid': 'f-sell', value: editing ? paiseToInput(editing.sell) : '' });
   const buy = h('input', { inputmode: 'decimal', 'data-testid': 'f-buy' });
   const stock = h('input', { inputmode: 'decimal', 'data-testid': 'f-stock' });
+  // Editing: correct the buying price of the stock on hand, per unit or as a total for
+  // all of it. Typing in one box fills the other.
+  const costPer = h('input', { inputmode: 'decimal', 'data-testid': 'f-cost', value: editing ? paiseToInput(editing.avg_cost) : '' });
+  const costTotal = h('input', { inputmode: 'decimal', 'data-testid': 'f-cost-total', disabled: !editing || editing.stock <= 0,
+    value: editing && editing.stock > 0 ? paiseToInput(stockValue(editing.stock, editing.avg_cost, editing.unit)) : '' });
+  if (editing) {
+    costPer.addEventListener('input', () => {
+      const p = parseRupees(costPer.value);
+      if (p != null && editing.stock > 0) costTotal.value = paiseToInput(stockValue(editing.stock, p, editing.unit));
+    });
+    costTotal.addEventListener('input', () => {
+      const t = parseRupees(costTotal.value);
+      if (t != null && editing.stock > 0) costPer.value = paiseToInput(roundDiv(t * perOf(editing.unit), editing.stock));
+    });
+  }
   let active = editing ? editing.active : true;
   const activeBtn = h('button', { type: 'button', 'data-testid': 'f-active' });
 
@@ -504,7 +521,10 @@ function openItemForm(opts) {
     try {
       let it;
       if (editing) {
+        const c = parseRupees(costPer.value);
+        if (c == null) { err.textContent = 'Buying price is not a number'; return; }
         it = await K.updateItem(editing.id, { te: te.value, en: en.value, sell: s, active: active });
+        if (c !== editing.avg_cost) it = (await K.setCost(editing.id, c)).item;
       } else {
         const b = buy.value.trim() === '' ? 0 : parseRupees(buy.value);
         const q = stock.value.trim() === '' ? 0 : (unit === 'pc' ? parseDecimal(stock.value, 0) : parseKg(stock.value));
@@ -533,7 +553,10 @@ function openItemForm(opts) {
     editing ? null : h('div', { class: 'row2' }, h('label', null, buyLab, buy), h('label', null, stockLab, stock)),
     editing ? activeBtn : null,
     editing ? h('button', { type: 'button', 'data-testid': 'f-addcode', onclick: () => openAddCode(editing) }, 'Add another barcode') : null,
-    editing ? h('div', { class: 'muted', text: 'Stock ' + formatQtyShort(editing.stock, editing.unit) + ', average cost ' + formatRupees(editing.avg_cost) + '. Change stock with Stock In.' }) : null,
+    editing ? h('div', { class: 'row2' },
+      h('label', null, h('span', { class: 'lab', text: 'Buying price ₹ per ' + unitWord(editing.unit) }), costPer),
+      h('label', null, h('span', { class: 'lab', text: 'Total for all ' + formatQtyShort(editing.stock, editing.unit) + ' ₹' }), costTotal)) : null,
+    editing ? h('div', { class: 'muted', text: 'Stock ' + formatQtyShort(editing.stock, editing.unit) + '. Change stock with Stock In. Changing the buying price affects profit from now on; past bills keep their cost.' }) : null,
     err,
     h('div', { class: 'actions' },
       h('button', { type: 'button', 'data-testid': 'f-cancel', onclick: closeSheet }, bi('cancel')),
@@ -687,14 +710,43 @@ function renderItems() {
     const q = itemQuery;
     if (q && !((it.te || '').toLowerCase().includes(q) || (it.en || '').toLowerCase().includes(q) || it.codes.some((c) => c.toLowerCase().includes(q)))) continue;
     const sheetCode = it.codes.find((c) => /^[A-Za-z]\d{1,3}$/.test(c));
-    list.appendChild(h('li', { 'data-testid': 'item-row', 'data-name': label(it) },
-      h('button', { type: 'button', onclick: () => openItemForm({ item: it }) },
+    if (it.deleted) continue;
+    const del = h('button', { type: 'button', class: 'del danger', 'data-testid': 'item-delete', 'aria-label': 'delete ' + label(it) }, bi('delete'));
+    del.addEventListener('click', () => deleteTap(it, del));
+    list.appendChild(h('li', { class: 'itemrow', 'data-testid': 'item-row', 'data-name': label(it) },
+      h('button', { type: 'button', class: 'open', 'data-testid': 'item-open', onclick: () => openItemForm({ item: it }) },
         h('span', null, nameOf(it), sheetCode ? h('span', { class: 'code', text: sheetCode }) : null, it.active ? null : h('span', { class: 'muted', text: ' (hidden)' })),
         h('span', { class: 'num' + (it.stock < 0 ? ' red' : ''), 'data-testid': 'i-stock', text: formatQtyShort(it.stock, it.unit) }),
         h('span', { class: 'num', 'data-testid': 'i-sell', text: formatPrice(it.sell) }),
-        h('span', { class: 'num', 'data-testid': 'i-avg', text: formatRupees(it.avg_cost) }))));
+        h('span', { class: 'num', 'data-testid': 'i-avg', text: formatRupees(it.avg_cost) })),
+      del));
   }
-  if (!all.length) list.appendChild(h('li', { class: 'empty', text: 'No items yet. Tap + Add and scan a packet.' }));
+  if (!all.some((i) => !i.deleted)) list.appendChild(h('li', { class: 'empty', text: 'No items yet. Tap + Add and scan a packet.' }));
+}
+
+// Delete takes two taps, no pop-up: the first turns the button into "Tap again".
+let deleteArmed = null;
+let deleteTimer = 0;
+async function deleteTap(it, btn) {
+  if (deleteArmed !== it.id) {
+    if (deleteArmed) renderItems(); // another row was armed: reset it
+    deleteArmed = it.id;
+    clear(btn).appendChild(bi('deleteConfirm'));
+    btn.classList.add('armed');
+    clearTimeout(deleteTimer);
+    deleteTimer = setTimeout(() => { deleteArmed = null; renderItems(); }, 4000);
+    return;
+  }
+  deleteArmed = null;
+  clearTimeout(deleteTimer);
+  try {
+    const d = await K.deleteItem(it.id);
+    await loadItems();
+    toast('Deleted ' + label(d));
+  } catch (e) {
+    toast('Not deleted: ' + e.message);
+  }
+  renderItems();
 }
 
 // ---- Today ----

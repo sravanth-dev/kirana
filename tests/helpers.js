@@ -146,7 +146,7 @@ export async function playDayScript(page) {
 
   // E1: edit Oil, selling price ₹160
   await tab(page, 'items');
-  await page.locator('[data-testid="item-row"][data-name="Oil 1L"] button').click();
+  await page.locator('[data-testid="item-row"][data-name="Oil 1L"] [data-testid="item-open"]').click();
   await page.getByTestId('f-sell').fill('160');
   await page.getByTestId('f-save').click();
   await expect(page.locator('#toast')).toHaveText('Item saved');

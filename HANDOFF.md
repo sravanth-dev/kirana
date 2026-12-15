@@ -5,6 +5,12 @@
 - Code sheet to print: https://sravanth-dev.github.io/kirana/code-sheet.pdf (also `code-sheet.pdf` in the repo)
 - Repo: https://github.com/sravanth-dev/kirana (public, Pages from `main`, root folder)
 
+## Version 0.4: delete an item, correct its buying price
+
+- **Delete:** on Items, each row has a red Delete on the right. Tap once and it turns into "Tap again"; tap again within 4 seconds to delete. The item disappears from the lists, and its barcode becomes free, so it can be registered again (for a re-priced or replaced product). Its old bills stay in Today's totals and in backups. There is no undelete in the app; register it again if needed.
+- **Correct the buying price:** open an item on Items. The form now shows "Buying price ₹ per pc (or kg, litre)" and "Total for all … ₹". Fill in either box and the other updates. Use the total when you only know what the whole stock cost, for example "these 8 bottles cost ₹1,120". Saving records the change in the log, so backups and rebuilds keep it. Profit from the next sale uses the new price; bills already saved keep their cost.
+- **To change the stock count itself** (not the price), use Stock In as before.
+
 ## Google Drive backup (version 0.3): one step left for you
 
 The app can now back up to your family's Google Drive and restore from it on a new phone. It stays switched off until `js/config.js` holds a Google "OAuth client ID". Only the owner of the Google account can create one, in about 10 minutes:

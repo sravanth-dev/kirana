@@ -8,7 +8,7 @@
 // its inputs first, then opens one transaction and only awaits requests inside it.
 
 import {
-  applyEvent, billTotals, itemLine, quickLine, purchaseResult, qtyForAmount, replay, voidOf, localDay, normalizeCode,
+  applyEvent, billTotals, itemLine, quickLine, purchaseResult, qtyForAmount, replay, voidOf, localDay, normalizeCode, costChange,
 } from './core.js';
 
 export { normalizeCode };
@@ -184,6 +184,42 @@ export async function openKirana(options) {
       });
     },
 
+    // Delete an item from the shop's lists. Its record stays (marked deleted), because
+    // past bills and the event log refer to it and replay needs its unit. Its barcodes
+    // are released (kept in old_codes) so the same code can be registered again.
+    async deleteItem(id) {
+      return inTx(db, ['items'], 'readwrite', async (s) => {
+        const item = await req(s.items.get(id));
+        if (!item) throw new Error('No item ' + id);
+        if (item.deleted) return item;
+        item.old_codes = (item.old_codes || []).concat(item.codes);
+        item.codes = [];
+        item.active = false;
+        item.deleted = true;
+        item.updated_at = now();
+        await req(s.items.put(item));
+        return item;
+      });
+    },
+
+    // Correct the buying price (average cost) of an item's stock. Stock stays the same;
+    // a "cost" event records the old and new price, so the log still rebuilds the item.
+    // avgAfter is paise per piece, or per kg / per litre.
+    async setCost(id, avgAfter) {
+      if (!Number.isInteger(avgAfter) || avgAfter < 0) throw new Error('Buying price must be integer paise');
+      const ev = newEvent({ type: 'cost' });
+      return inTx(db, ['items', 'events'], 'readwrite', async (s) => {
+        const item = await req(s.items.get(id));
+        if (!item) throw new Error('No item ' + id);
+        Object.assign(ev, costChange(item, avgAfter));
+        item.avg_cost = avgAfter;
+        item.updated_at = ev.ts;
+        await req(s.items.put(item));
+        ev.seq = await req(s.events.add(ev));
+        return { item: item, event: ev };
+      });
+    },
+
     // A second barcode for the same product, such as a new pack design.
     async addCode(id, code) {
       const c = normalizeCode(code);
@@ -200,10 +236,11 @@ export async function openKirana(options) {
       });
     },
 
+    // includeInactive: also hidden and deleted items (deleted ones carry deleted: true).
     async listItems(includeInactive) {
       const all = await inTx(db, ['items'], 'readonly', (s) => req(s.items.getAll()));
       return all
-        .filter((i) => includeInactive || i.active)
+        .filter((i) => includeInactive || (i.active && !i.deleted))
         .sort((a, b) => (a.en || a.te).localeCompare(b.en || b.te));
     },
 

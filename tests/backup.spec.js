@@ -59,7 +59,7 @@ test('backup, restore in a fresh context, undo, add barcode', async ({ page, bro
   expect(await page.evaluate(() => window.rebuildFromEvents().then((r) => r.matches))).toBe(true);
 
   // Add barcode: a new pack design for Biscuit
-  await page.locator('[data-testid="item-row"][data-name="Biscuit"] button').click();
+  await page.locator('[data-testid="item-row"][data-name="Biscuit"] [data-testid="item-open"]').click();
   await page.getByTestId('f-addcode').click();
   await expect(page.getByTestId('addcode')).toBeVisible();
   await scan(page, '8901063099999');

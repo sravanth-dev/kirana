@@ -132,6 +132,12 @@ export function applyEvent(state, e, units) {
         state[l.item] = { stock: r.stock_after, avg_cost: r.avg_after };
       }
       break;
+    case 'cost': {
+      // A correction of the buying price: stock stays, the average becomes avg_after.
+      const s = state[e.item] || { stock: 0, avg_cost: 0 };
+      state[e.item] = { stock: s.stock, avg_cost: e.avg_after };
+      break;
+    }
     case 'adjust': {
       const s = state[e.item] || { stock: 0, avg_cost: 0 };
       state[e.item] = { stock: s.stock + e.qty, avg_cost: s.avg_cost };
@@ -154,7 +160,7 @@ export function replay(events, units) {
 // Totals for the Today screen (rule 7), plus opening and purchase values for the
 // conservation check. units is needed only for the opening value.
 export function dayTotals(events, units) {
-  const t = { bills: 0, sales: 0, other: 0, cost: 0, profit: 0, purchases: 0, opening: 0 };
+  const t = { bills: 0, sales: 0, other: 0, cost: 0, profit: 0, purchases: 0, opening: 0, revalued: 0 };
   for (const e of events) {
     if (e.type === 'sale' || e.type === 'void') {
       t.bills += e.type === 'sale' ? 1 : -1;
@@ -163,6 +169,8 @@ export function dayTotals(events, units) {
       for (const l of e.lines) if (l.item == null) t.other += l.amount;
     } else if (e.type === 'purchase') {
       t.purchases += e.paid;
+    } else if (e.type === 'cost') {
+      t.revalued += e.value_change;
     } else if (e.type === 'opening') {
       t.opening += stockValue(e.qty, e.cost, (units && units[e.item]) || 'pc');
     }
@@ -223,6 +231,19 @@ export function formatQty(qty, unit) {
   if (unit === 'g') return thousandths(qty) + ' kg';
   if (unit === 'ml') return thousandths(qty) + ' L';
   return qty + ' pc';
+}
+
+// A buying-price correction for an item: the event fields, from the item as it is now.
+// value_change is how much the stock on hand is now worth more (or less), so the
+// conservation check becomes opening + purchases + revalued - cost of sales = closing.
+export function costChange(item, avgAfter) {
+  return {
+    item: item.id,
+    stock: item.stock,
+    avg_before: item.avg_cost,
+    avg_after: avgAfter,
+    value_change: stockValue(item.stock, avgAfter, item.unit) - stockValue(item.stock, item.avg_cost, item.unit),
+  };
 }
 
 // The phone's local date as YYYY-MM-DD (not toISOString, which is UTC).

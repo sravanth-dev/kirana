@@ -29,6 +29,8 @@ Run the unit tests with `node --test` and the browser tests with `npx playwright
 
 ---
 
+**Added in 0.4: the cost event.** A buying-price correction is its own event type, `cost`, holding `avg_before`, `avg_after` and `value_change`. Replay sets the average to `avg_after` and leaves stock alone. `dayTotals` adds the value change to `revalued`, so the check becomes opening + purchases + revalued − cost of sales = closing. Try it: in `tests/core.test.js`, find the buying-price test and change ₹140 to ₹130. Predict `value_change` before you run it.
+
 ## 2. db.js: the database
 
 **What it does.** Opens IndexedDB database `kirana` with two stores. `events` is an append-only log (opening, sale, purchase, void) and the source of truth; `items` is a cache of each product's current state. Functions: `findByCode`, `addItem`, `updateItem`, `addCode`, `listItems`, `saveSale`, `addPurchase`, `lastSale`, `undoLastSale`, `eventsForDay`, `exportAll`, `importAll`, `rebuildFromEvents`.
@@ -50,6 +52,8 @@ Run the unit tests with `node --test` and the browser tests with `npx playwright
 **Change it yourself.** Add a function `salesForItem(id, day)` that returns the sale lines for one item on one day, using the `day` index and filtering lines in JavaScript. Write the test first in `tests/db.test.js` with fake-indexeddb: after the day script, Biscuit has 3 lines (B1, B6 and B8).
 
 ---
+
+**Added in 0.4: delete and correct.** `deleteItem` never removes the record, because old bills and the event log point at it and replay needs its unit. It marks the item `deleted`, moves its barcodes to `old_codes` and empties `codes`, which frees the unique `codes` index so the same barcode can be registered again. `setCost` writes the item and its `cost` event in one transaction, the same rule as a bill. Question: why does `rebuildFromEvents` still match after a delete, when no event was written?
 
 ## 3. scanner.js (and detector.js): the camera
 
@@ -99,6 +103,8 @@ The page fills `height: 100%`, not `100vh`. On Android Chrome, `100vh` is the he
 **Change it yourself.** Replace the placeholder Telugu labels in the `L` table at the top of `app.js` with your parents' own words. Then add a label for "Last backup" and use it on the Today screen.
 
 ---
+
+**Added in 0.4.** Each Items row is now two buttons: the name opens the form, and Delete sits on the right. Delete takes two taps: the first turns it red, saying "Tap again", and after 4 seconds it goes back. The edit form has two linked boxes, buying price per unit and total for all stock. Typing in one fills the other, with `stockValue` one way and `roundDiv` the other. A cost event is written only if the per-unit price really changed.
 
 ## 5. sw.js: the service worker
 

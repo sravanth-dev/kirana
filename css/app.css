@@ -84,6 +84,15 @@ nav#tabs button.on { background: #000; color: #fff; }
 .rows li { border-bottom: 1px solid #999; }
 .rows li button { width: 100%; border: 0; border-radius: 0; display: grid; grid-template-columns: 1fr auto auto auto; gap: 10px; align-items: center; text-align: left; padding: 6px 8px; }
 .rows .code { font-weight: 700; }
+.rows li.itemrow { display: flex; align-items: stretch; }
+.rows li.itemrow > .open { flex: 1; min-width: 0; grid-template-columns: 1fr 1fr 1fr; row-gap: 2px; }
+.rows li.itemrow > .open > span:first-child { grid-column: 1 / -1; }
+.rows li.itemrow > .open > .num { text-align: left; min-width: 0; }
+.rows li.itemrow > .open > .num:last-child { text-align: right; }
+.rows li.itemrow > .del { flex: 0 0 96px; width: 96px; display: block; border: 0; border-left: 1px solid #999; border-radius: 0; text-align: center; padding: 2px 4px; }
+.rows li.itemrow > .del .te { font-size: 20px; }
+.rows li.itemrow > .del.armed { background: #b00000; color: #fff; }
+.row2 label { min-width: 0; }
 .rows .num { text-align: right; min-width: 64px; }
 
 /* forms */

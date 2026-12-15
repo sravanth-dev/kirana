@@ -280,3 +280,22 @@ test('short formats for lists and the keypad', async () => {
   assert.equal(formatPrice(4800), '₹48');
   assert.equal(formatPrice(850), '₹8.50');
 });
+
+test('buying-price correction: a cost event changes the average, keeps stock, and conserves value', async () => {
+  const { costChange } = await import('../js/core.js');
+  const oil = { id: 'oil', unit: 'pc', stock: 8, avg_cost: rs(136.25) };
+  const c = costChange(oil, rs(140));
+  assert.deepEqual(c, { item: 'oil', stock: 8, avg_before: rs(136.25), avg_after: rs(140), value_change: rs(30) });
+  const sugar = { id: 'sugar', unit: 'g', stock: 49250, avg_cost: rs(42) };
+  assert.equal(costChange(sugar, rs(44)).value_change, rs(98.5)); // 49.25 kg x ₹2
+
+  // After the day script, correct Oil to ₹140: replay and conservation still hold
+  const events = dayEvents();
+  events.push(Object.assign({ seq: 99, uid: 'c1', ts: 1, day: '2026-12-14', type: 'cost' }, c));
+  const state = replay(events, UNITS);
+  assert.deepEqual(state.oil, { stock: 8, avg_cost: rs(140) });
+  const t = dayTotals(events, UNITS);
+  assert.equal(t.revalued, rs(30));
+  const closing = Object.keys(state).reduce((s, id) => s + stockValue(state[id].stock, state[id].avg_cost, UNITS[id]), 0);
+  assert.equal(t.opening + t.purchases + t.revalued - t.cost - closing, rs(1)); // still only the P2 gap
+});
