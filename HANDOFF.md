@@ -5,6 +5,13 @@
 - Code sheet to print: https://sravanth-dev.github.io/kirana/code-sheet.pdf (also `code-sheet.pdf` in the repo)
 - Repo: https://github.com/sravanth-dev/kirana (public, Pages from `main`, root folder)
 
+## Version 0.5: each bill on Today
+
+- Today keeps the same totals at the top (bills, sales, cost, profit). Under them, **See each bill (n)** opens the list of that day's bills, newest first: bill number, time, total, number of items and profit.
+- Tap a bill to see its items with quantity and amount, the rounding, and the bill's cost and profit. Tap again to close it.
+- An undone bill stays in the list, marked "Undone, not counted", so nothing disappears silently.
+- Use < and > at the top of Today to see the bills of earlier days.
+
 ## Version 0.4: delete an item, correct its buying price
 
 - **Delete:** on Items, each row has a red Delete on the right. Tap once and it turns into "Tap again"; tap again within 4 seconds to delete. The item disappears from the lists, and its barcode becomes free, so it can be registered again (for a re-priced or replaced product). Its old bills stay in Today's totals and in backups. There is no undelete in the app; register it again if needed.

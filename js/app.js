@@ -7,13 +7,13 @@
 import {
   itemLine, billTotals, qtyForAmount, lineAmount, purchaseResult, unitCost, dayTotals, perOf,
   parseKg, parseRupees, parseDecimal, formatRupees, formatPrice, formatQty, formatQtyShort,
-  formatAmountQty, localDay, normalizeCode, stockValue, roundDiv,
+  formatAmountQty, localDay, normalizeCode, stockValue, roundDiv, dayBills,
 } from './core.js';
 import { openKirana } from './db.js';
 import { Scanner, beep, unlockAudio } from './scanner.js';
 import { driveEnabled, preloadGoogle, getToken, uploadBackup, latestBackup, downloadBackup } from './drive.js';
 
-export const VERSION = '0.4.0';
+export const VERSION = '0.5.0';
 const SHORT_VERSION = 'v' + VERSION.split('.').slice(0, 2).join('.');
 
 const params = new URLSearchParams(location.search);
@@ -48,6 +48,8 @@ const L = {
   backupDrive: ['బ్యాకప్', 'BACKUP NOW to Google Drive'],
   undo: ['చివరి బిల్లు రద్దు', 'Undo last bill'],
   delete: ['తొలగించు', 'Delete'],
+  billsShow: ['ప్రతి బిల్లు చూడండి', 'See each bill'],
+  billsHide: ['బిల్లులు దాచండి', 'Hide bills'],
   deleteConfirm: ['మళ్ళీ నొక్కండి', 'Tap again'],
 };
 
@@ -769,7 +771,59 @@ async function renderToday() {
     line('of which Other ₹', formatRupees(t.other), 't-other', true),
     line('Cost of items sold', formatRupees(t.cost), 't-cost'),
     line('Profit on items', formatRupees(t.profit), 't-profit')));
+  renderBillList(s, events);
   await renderTodayExtras(s);
+}
+
+// ---- each bill of the day (Today screen) ----
+
+let showBills = false;
+const openBills = {}; // uid -> true for bills showing their items
+
+function billLineText(l) {
+  if (l.item == null) return { name: 'Other ₹' + (l.code ? ' (' + l.code + ')' : ''), qty: '' };
+  return { name: l.te && l.en ? l.te + ' / ' + l.en : (l.en || l.te), qty: formatQty(l.qty, l.unit) };
+}
+
+function renderBillList(s, events) {
+  const bills = dayBills(events);
+  const counted = bills.filter((b) => !b.undone).length;
+  const toggle = h('button', { type: 'button', 'data-testid': 'bills-toggle', 'aria-expanded': String(showBills) },
+    bi(showBills ? 'billsHide' : 'billsShow', ' (' + counted + ')'));
+  toggle.addEventListener('click', () => { showBills = !showBills; renderToday(); });
+  const wrap = h('div', { class: 'section bills' }, toggle);
+  if (showBills) {
+    const list = h('ul', { class: 'billlist', 'data-testid': 'bill-list' });
+    if (!bills.length) list.appendChild(h('li', { class: 'empty', text: 'No bills on this day.' }));
+    for (let i = bills.length - 1; i >= 0; i--) { // newest first
+      const b = bills[i];
+      const open = !!openBills[b.uid];
+      const n = b.lines.length;
+      const head = h('button', { type: 'button', class: 'billhead', 'data-testid': 'bill-row', 'data-no': String(b.no), 'aria-expanded': String(open) },
+        h('span', { class: 'billtop' },
+          h('span', { 'data-testid': 'b-no', text: 'Bill ' + b.no + ' · ' + new Date(b.ts).toTimeString().slice(0, 5) }),
+          h('span', { class: 'num' + (b.undone ? ' strike' : ''), 'data-testid': 'b-total', text: formatPrice(b.total) })),
+        h('span', { class: 'billsub' + (b.undone ? ' red' : ''), 'data-testid': 'b-sub',
+          text: b.undone ? 'Undone, not counted' : n + (n === 1 ? ' item' : ' items') + ' · profit ' + formatRupees(b.profit) }));
+      head.addEventListener('click', () => { if (openBills[b.uid]) delete openBills[b.uid]; else openBills[b.uid] = true; renderToday(); });
+      const li = h('li', null, head);
+      if (open) {
+        const rows = h('div', { class: 'billlines', 'data-testid': 'bill-lines' });
+        for (const l of b.lines) {
+          const t = billLineText(l);
+          rows.appendChild(h('div', { class: 'bl' }, h('span', { class: 'bl-name', text: t.name }), h('span', { class: 'num', text: t.qty }), h('span', { class: 'num', text: formatRupees(l.amount) })));
+        }
+        if (b.round) rows.appendChild(h('div', { class: 'bl muted' }, h('span', { class: 'bl-name', text: 'Rounding' }), h('span'), h('span', { class: 'num', text: formatRupees(b.round) })));
+        rows.appendChild(h('div', { class: 'bl sum' }, h('span', { class: 'bl-name', text: 'Total' }), h('span'), h('span', { class: 'num', text: formatRupees(b.total) })));
+        rows.appendChild(h('div', { class: 'bl muted' }, h('span', { class: 'bl-name', text: 'Cost of items' }), h('span'), h('span', { class: 'num', text: formatRupees(b.cost) })));
+        rows.appendChild(h('div', { class: 'bl muted' }, h('span', { class: 'bl-name', text: 'Profit' }), h('span'), h('span', { class: 'num', 'data-testid': 'b-profit', text: formatRupees(b.profit) })));
+        li.appendChild(rows);
+      }
+      list.appendChild(li);
+    }
+    wrap.appendChild(list);
+  }
+  s.appendChild(wrap);
 }
 
 // ---- undo, backup, restore, storage protection (Today screen) ----

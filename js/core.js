@@ -179,6 +179,27 @@ export function dayTotals(events, units) {
   return t;
 }
 
+// The day's bills one by one, numbered 1, 2, 3 in the order they were saved.
+// An undone bill stays in the list with undone: true and does not count in the
+// totals, so the counted bills add up exactly to dayTotals' sales, cost and profit.
+export function dayBills(events) {
+  const bills = [];
+  const byUid = {};
+  for (const e of events) {
+    if (e.type === 'sale') {
+      let other = 0;
+      for (const l of e.lines) if (l.item == null) other += l.amount;
+      const b = { no: bills.length + 1, uid: e.uid, ts: e.ts, lines: e.lines, sub: e.sub, round: e.round,
+        total: e.total, cost: e.cost, other: other, profit: e.total - other - e.cost, undone: false };
+      bills.push(b);
+      byUid[e.uid] = b;
+    } else if (e.type === 'void' && byUid[e.of]) {
+      byUid[e.of].undone = true;
+    }
+  }
+  return bills;
+}
+
 // Parse a typed decimal ("0.750", "1,400.5") into an integer scaled by 10^digits,
 // without ever making a float. Extra digits are rounded, halves up. Returns null if invalid.
 export function parseDecimal(str, digits) {

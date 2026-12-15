@@ -299,3 +299,17 @@ test('buying-price correction: a cost event changes the average, keeps stock, an
   const closing = Object.keys(state).reduce((s, id) => s + stockValue(state[id].stock, state[id].avg_cost, UNITS[id]), 0);
   assert.equal(t.opening + t.purchases + t.revalued - t.cost - closing, rs(1)); // still only the P2 gap
 });
+
+test('dayBills: each bill with its own total and profit; they add up to the day totals', async () => {
+  const { dayBills } = await import('../js/core.js');
+  const events = dayEvents();
+  const bills = dayBills(events);
+  const t = dayTotals(events, UNITS);
+  const counted = bills.filter((b) => !b.undone);
+  assert.equal(counted.length, t.bills);
+  assert.deepEqual(bills.map((b) => b.no), bills.map((_, i) => i + 1));
+  const sum = (k) => counted.reduce((s, b) => s + b[k], 0);
+  assert.deepEqual([sum('total'), sum('cost'), sum('other'), sum('profit')], [t.sales, t.cost, t.other, t.profit]);
+  // B2 from section 6: ₹82 total (₹0.50 rounding), ₹70 cost, ₹12 profit
+  assert.deepEqual([bills[1].total, bills[1].round, bills[1].cost, bills[1].profit], [rs(82), rs(0.5), rs(70), rs(12)]);
+});

@@ -4,7 +4,7 @@
 // over on the next launch (no skipWaiting), so an update never lands in the middle of a bill.
 // Keep VERSION equal to VERSION in js/app.js (a test checks it).
 
-const VERSION = '0.4.0';
+const VERSION = '0.5.0';
 const CACHE = 'kirana-v' + VERSION;
 const FILES = [
   './',

@@ -31,6 +31,8 @@ Run the unit tests with `node --test` and the browser tests with `npx playwright
 
 **Added in 0.4: the cost event.** A buying-price correction is its own event type, `cost`, holding `avg_before`, `avg_after` and `value_change`. Replay sets the average to `avg_after` and leaves stock alone. `dayTotals` adds the value change to `revalued`, so the check becomes opening + purchases + revalued − cost of sales = closing. Try it: in `tests/core.test.js`, find the buying-price test and change ₹140 to ₹130. Predict `value_change` before you run it.
 
+**Added in 0.5: `dayBills`.** Lists the day's sale events as bills numbered 1, 2, 3, each with its own total, cost, "Other ₹" and profit (total − other − cost, the same formula as `dayTotals`). A void marks the bill it undoes as `undone` instead of adding a row. The test checks that the bills which are not undone add up exactly to the day's totals. Question: if a bill's profit counted its ₹0.50 rounding but the day's profit did not, which test would catch it?
+
 ## 2. db.js: the database
 
 **What it does.** Opens IndexedDB database `kirana` with two stores. `events` is an append-only log (opening, sale, purchase, void) and the source of truth; `items` is a cache of each product's current state. Functions: `findByCode`, `addItem`, `updateItem`, `addCode`, `listItems`, `saveSale`, `addPurchase`, `lastSale`, `undoLastSale`, `eventsForDay`, `exportAll`, `importAll`, `rebuildFromEvents`.
@@ -105,6 +107,8 @@ The page fills `height: 100%`, not `100vh`. On Android Chrome, `100vh` is the he
 ---
 
 **Added in 0.4.** Each Items row is now two buttons: the name opens the form, and Delete sits on the right. Delete takes two taps: the first turns it red, saying "Tap again", and after 4 seconds it goes back. The edit form has two linked boxes, buying price per unit and total for all stock. Typing in one fills the other, with `stockValue` one way and `roundDiv` the other. A cost event is written only if the per-unit price really changed.
+
+**Added in 0.5.** Today has a "See each bill (n)" button under the totals. It lists bills newest first, and tapping one shows its items, rounding, cost and profit. Which bills are open lives in `openBills` (by uid), so a re-render keeps them open. The weights there use `formatQty` (0.750 kg) rather than the short form, because a bill should show exactly what was weighed.
 
 ## 5. sw.js: the service worker
 
