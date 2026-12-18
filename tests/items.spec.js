@@ -62,6 +62,7 @@ test('correct the buying price per unit or as a total for all stock', async ({ p
   await page.getByTestId('f-cost').fill('44');
   await expect(page.getByTestId('f-cost-total')).toHaveValue('2167');
   await page.getByTestId('f-save').click();
+  await expect(page.locator('#sheet')).toBeHidden(); // saved and the list redrawn
   expect((await itemRow(page, 'Sugar')).avg).toBe('₹44.00');
 
   const ev = await page.evaluate(async () => (await window.eventsForDay()).filter((e) => e.type === 'cost'));

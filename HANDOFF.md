@@ -5,6 +5,43 @@
 - Code sheet to print: https://sravanth-dev.github.io/kirana/code-sheet.pdf (also `code-sheet.pdf` in the repo)
 - Repo: https://github.com/sravanth-dev/kirana (public, Pages from `main`, root folder)
 
+## Version 0.6: sync between phones, and the name Grocery Billing
+
+The app is now called **Grocery Billing**: in the browser tab, on the installed app's icon (a white G), and in backup file names. Its web address is still `/kirana/`, and its database keeps the name `kirana` inside the phone, so nothing already saved is lost.
+
+Two or three phones can now share one shop. Each phone keeps working on its own, with or without internet. Whenever it is online and the app is open, it sends its records to a Firebase database and fetches the other phones' records: every 30 seconds, and a couple of seconds after each save. A bill made on one phone shows on the others within about half a minute.
+
+### Setting it up (about 15 minutes, only you can do it)
+
+Sync stays off until `js/config.js` holds three values from your own Firebase project. Use the Google account that should own the shop's data.
+
+1. Open https://console.firebase.google.com/ → **Create a project** → name it `grocery-billing` → Google Analytics can be off → Create.
+2. **Build → Authentication → Get started → Sign-in method → Google → Enable**. Pick your email as the support email → Save. Then **Settings → Authorized domains → Add domain** → `sravanth-dev.github.io`.
+3. **Build → Firestore Database → Create database** → location **asia-south1 (Mumbai)** → **Start in production mode** → Create. Open its **Rules** tab, replace everything with the contents of `firestore.rules` from the repo, change `OWNER_EMAIL` to your Google address in lower case, and **Publish**.
+4. **Project settings** (gear icon) → **General → Your apps → Web** (the `</>` icon) → nickname `Grocery Billing` → no Hosting → Register app. From the code it shows, copy `apiKey` and `projectId`.
+5. Open https://console.cloud.google.com/apis/credentials with the same project selected at the top. Under **OAuth 2.0 Client IDs**, open **Web client (auto created by Google Service)**. Under **Authorized JavaScript origins**, add `https://sravanth-dev.github.io` and `http://localhost:8080`, then Save. Copy its **Client ID**.
+6. Optional, for Google Drive backup with the same client: **APIs & Services → Library → Google Drive API → Enable**. Then **Google Auth Platform → Data access → Add or remove scopes**, tick `.../auth/drive.file`, Save. If **Audience** says Testing, press **Publish app**.
+7. Send me the apiKey, the projectId and the Client ID. None of them is a secret: the rules from step 3 decide who can read anything. Or paste them into `js/config.js` yourself, raise the version in `js/app.js` and `sw.js`, and push.
+
+### Then, on the phones
+
+1. **The phone that already has the shop's records goes first.** Open the app, tap the red "Sync is off on this phone" banner, and sign in with the owner's Google account. Its records, including every item registered so far, go up to Firebase.
+2. On Today, open **People who can use this shop** and add the Google address of each person who bills (for example your parents' Gmail). Only the owner can change this list.
+3. On each other phone, open the app, tap the banner, and sign in with that person's Google account. An empty phone fills itself with all the items and bills. A phone that already had its own records adds them to the shared ones; nothing is thrown away.
+
+### How it behaves
+
+- **No internet:** billing works as before. Today shows "Waiting to send: n", and everything goes out when the connection is back. If records have waited more than an hour, a red banner says so.
+- **Only while the app is open:** a web app cannot sync in the background. Open it once in the morning and records catch up.
+- **Undo** undoes only the last bill made on that same phone.
+- **Two phones editing the same item** (name, price, barcodes): the edit made later wins on every phone.
+- **The same new barcode registered on two phones** as two different items: every phone gives the barcode to the same one of them. The other keeps its name and history but no barcode. Look in Items for the duplicate and delete it.
+- **Stock and averages** are worked out from the shared records in one fixed order (time, then phone), so every phone ends up with the same numbers. When records from another phone arrive late, the phone recalculates averages between customers, never in the middle of a bill.
+- **Backups:** on a day the phone has synced, the red backup banner stays away, because the records are already off the phone. A weekly BACKUP NOW (file or Drive) is still a good second copy.
+- **Removing someone:** delete their address from People. Their phone stops syncing and keeps only what it already had.
+- **Cost:** a shop's volume fits well inside Firebase's free daily limits (50,000 reads and 20,000 writes a day). Each bill is one write, and each phone reads it once.
+- **Tested here** against a fake Google sign-in and a fake Firebase that follow the same rules: two phones sharing bills, stock and price changes; a helper blocked from changing People; a stranger refused; an offline phone catching up. The real Firebase can only be tried once your project exists. Do a test on two phones before the shop relies on it.
+
 ## Version 0.5: each bill on Today
 
 - Today keeps the same totals at the top (bills, sales, cost, profit). Under them, **See each bill (n)** opens the list of that day's bills, newest first: bill number, time, total, number of items and profit.
@@ -18,21 +55,21 @@
 - **Correct the buying price:** open an item on Items. The form now shows "Buying price ₹ per pc (or kg, litre)" and "Total for all … ₹". Fill in either box and the other updates. Use the total when you only know what the whole stock cost, for example "these 8 bottles cost ₹1,120". Saving records the change in the log, so backups and rebuilds keep it. Profit from the next sale uses the new price; bills already saved keep their cost.
 - **To change the stock count itself** (not the price), use Stock In as before.
 
-## Google Drive backup (version 0.3): one step left for you
+## Google Drive backup (version 0.3)
 
-The app can now back up to your family's Google Drive and restore from it on a new phone. It stays switched off until `js/config.js` holds a Google "OAuth client ID". Only the owner of the Google account can create one, in about 10 minutes:
+The app can back up to your family's Google Drive and restore from it on a new phone. It stays switched off until `js/config.js` holds a Google "OAuth client ID". If you set up sync (version 0.6, steps above), use the same client ID and do step 6 there instead of the steps below. For Drive backup alone, without sync:
 
-1. Open https://console.cloud.google.com/ signed in with the Google account the backups should go to (the shop's, or yours). Create a project named **Kirana** (project picker at the top → New project).
+1. Open https://console.cloud.google.com/ signed in with the Google account the backups should go to (the shop's, or yours). Create a project named **Grocery Billing** (project picker at the top → New project).
 2. Turn on the Drive API: https://console.cloud.google.com/apis/library/drive.googleapis.com → **Enable**.
-3. Open **Google Auth Platform** (APIs & Services → OAuth consent screen) → **Get started**. App name **Kirana**, your email as support and contact email, Audience **External** → Create.
+3. Open **Google Auth Platform** (APIs & Services → OAuth consent screen) → **Get started**. App name **Grocery Billing**, your email as support and contact email, Audience **External** → Create.
 4. **Data access** → Add or remove scopes → tick `.../auth/drive.file` ("See, edit, create and delete only the specific Google Drive files you use with this app") → Update → Save.
 5. **Audience** → **Publish app**. `drive.file` is a non-sensitive scope, so Google does not review the app. (Or leave it in Testing and add every Google account that will back up as a test user. In Testing, Google may ask for permission again every 7 days.)
-6. **Clients** → Create client → Application type **Web application**, name **Kirana web**. Under **Authorized JavaScript origins** add `https://sravanth-dev.github.io` and `http://localhost:8080` → Create.
+6. **Clients** → Create client → Application type **Web application**, name **Grocery Billing web**. Under **Authorized JavaScript origins** add `https://sravanth-dev.github.io` and `http://localhost:8080` → Create.
 7. Copy the **Client ID** (it ends in `.apps.googleusercontent.com`) and send it to me. It is not a secret: Google only accepts it from the two addresses above, so it can sit in the public repo. Or do it yourself: paste it into `js/config.js`, change the version to 0.3.1 in both `js/app.js` and `sw.js`, and push.
 
 Once it is in:
 
-- **BACKUP NOW to Google Drive** on Today, and the red "Backup not done today" banner, upload a backup into a Drive folder named **Kirana backups**. The first time, Google opens a small window to choose the account and allow access. After that it is one tap and the window closes by itself.
+- **BACKUP NOW to Google Drive** on Today, and the red "Backup not done today" banner, upload a backup into a Drive folder named **Grocery Billing backups**. The first time, Google opens a small window to choose the account and allow access. After that it is one tap and the window closes by itself.
 - It cannot run with no tap at all. Without a server of its own, Google only gives a web app access right after a person taps.
 - The newest 30 backups are kept; older ones go to Drive's trash, which Google empties after 30 days.
 - With no internet, or if the sign-in window is closed, the app saves a backup file instead, as before.

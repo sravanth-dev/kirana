@@ -152,3 +152,33 @@ The page fills `height: 100%`, not `100vh`. On Android Chrome, `100vh` is the he
 3. Restore on a new phone: which backup does it pick, and what stops it from mixing into a phone that already has data?
 
 **Change it yourself.** Change `KEEP` from 30 to 60 in `js/drive.js`. In `tests/drive.spec.js`, change the fake Drive's 30 old backups to 60 and the expected count to match. Run `npx playwright test tests/drive.spec.js`.
+
+---
+
+## 7. sync.js: several phones, one shop
+
+**What it does.** It copies every record a phone makes (bills, purchases, undos, item changes) to a shared Firestore collection, and copies the other phones' records back. Each phone keeps its own full database and works offline. Sync only adds records to both sides; it never changes or deletes any.
+
+**Under the hood.**
+- **Sign-in.** Google's "Sign in with Google" button returns an ID token. Firebase Auth's REST call `accounts:signInWithIdp` turns it into a Firebase session with a refresh token, kept in localStorage, so the phone stays signed in.
+- **Upload.** The phone sends its own records after a cursor on its local `seq`, in one `batchWrite`. Each document is named by the record's `uid` and may only be created (`exists: false`), so a repeat is harmless.
+- **Download.** `runQuery` fetches the records after a cursor on the server's arrival time `at` (plus the document name, because a whole batch arrives at the same instant). `db.mergeRemote` adds the records and applies them to the items, all in one IndexedDB transaction.
+- **Item changes.** Names, prices, barcodes, hidden and deleted now travel as `item` records, so the log holds everything another phone needs.
+- **Order.** `eventKey` (time, phone id, that phone's own number) gives every phone the same order, so replaying gives the same stock and averages everywhere.
+- **Rules.** `firestore.rules` lets only listed people in, and makes the shared log append-only on Google's side.
+
+**ECE analogy.** Two shift registers clocked by different clocks, feeding one FIFO. Each register keeps its own copy. The FIFO only ever appends. The timestamp plus a fixed tiebreak is the arbiter, so every reader sees the same sequence.
+
+**Where bugs would hide.**
+- **Moving average and order.** Stock is a sum, so order doesn't matter, but the moving average does. When a late record lands before ones already applied, `outOfOrder` asks for `rebuildFromEvents(true)`, which the app runs only when the cart is empty.
+- **Phone clocks.** A phone with a wrong clock still syncs, but its records sort by its wrong time.
+- **Placeholders.** A record can arrive before its item: the item is then a hidden placeholder with a guessed unit, until the item record arrives and triggers a rebuild.
+- **Barcode clashes.** The same barcode registered as two items: the smaller id keeps it, the same on every phone.
+- **Undo.** It only looks at this phone's own bills (`via !== 'sync'`).
+
+**Questions.**
+1. Why is "number of bills" always right on every phone, even before a rebuild, but the average cost is not?
+2. Why does each Firestore document's name equal the record's uid, and what would go wrong with automatic ids?
+3. Phone A is offline for a day and sells 30 biscuits; phone B buys 50 at a new price. What does each phone show before A reconnects, after, and after the rebuild?
+
+**Change it yourself.** In `js/sync.js`, change the 30-second interval in `startAutoSync` to 60 seconds. Run `npx playwright test tests/sync.spec.js`. Why do the tests still pass? (Hint: what do they call instead of waiting?)

@@ -5,7 +5,7 @@
 // that lasts about an hour. The app has no server, so Google requires that tap; there is
 // no silent background backup.
 //
-// Scope drive.file: the app sees only the files it made itself (the "Kirana backups"
+// Scope drive.file: the app sees only the files it made itself (the "Grocery Billing backups"
 // folder and its backups), never anything else in that Drive.
 // Each backup is a new .txt file of JSON, the same format as BACKUP file downloads.
 // After each upload the app moves all but the newest KEEP backups to Drive's trash.
@@ -16,7 +16,7 @@ const SCOPE = 'https://www.googleapis.com/auth/drive.file';
 const GIS = 'https://accounts.google.com/gsi/client';
 const API = 'https://www.googleapis.com/drive/v3/files';
 const UPLOAD = 'https://www.googleapis.com/upload/drive/v3/files';
-const FOLDER = 'Kirana backups';
+const FOLDER = 'Grocery Billing backups';
 const FOLDER_TYPE = 'application/vnd.google-apps.folder';
 export const KEEP = 30;
 
@@ -27,8 +27,8 @@ export function driveEnabled() {
 // ---- sign-in ----
 
 let gisLoading = null;
-function loadGis() {
-  if (window.google && window.google.accounts && window.google.accounts.oauth2) return Promise.resolve();
+export function loadGis() {
+  if (window.google && window.google.accounts) return Promise.resolve();
   if (!gisLoading) {
     gisLoading = new Promise((resolve, reject) => {
       const s = document.createElement('script');

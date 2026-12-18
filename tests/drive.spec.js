@@ -70,7 +70,7 @@ async function wire(target, drive, opts) {
 test('backup to Google Drive keeps the newest 30, and a fresh phone restores from it', async ({ page, browser }, testInfo) => {
   const drive = fakeDrive();
   // An existing folder with 30 older backups, as after a month of use
-  const folder = drive.add({ name: 'Kirana backups', mimeType: 'application/vnd.google-apps.folder' });
+  const folder = drive.add({ name: 'Grocery Billing backups', mimeType: 'application/vnd.google-apps.folder' });
   for (let i = 0; i < 30; i++) drive.add({ name: 'old-' + i + '.txt', parents: [folder], mimeType: 'text/plain', content: '{}' });
 
   await wire(page, drive);
@@ -91,7 +91,7 @@ test('backup to Google Drive keeps the newest 30, and a fresh phone restores fro
   expect(live().length).toBe(30);                       // 31 backups, the oldest moved to the trash
   expect(drive.files.get('f2').trashed).toBe(true);     // old-0
   const newest = live().sort((a, b) => (a.createdTime < b.createdTime ? 1 : -1))[0];
-  expect(newest.name).toMatch(/^kirana-backup-\d{4}-\d\d-\d\d-\d{4}\.txt$/);
+  expect(newest.name).toMatch(/^grocery-billing-backup-\d{4}-\d\d-\d\d-\d{4}\.txt$/);
   const data = JSON.parse(newest.content);
   expect([data.items.length, data.events.length]).toEqual([1, 2]);
 
@@ -107,7 +107,7 @@ test('backup to Google Drive keeps the newest 30, and a fresh phone restores fro
   await openApp(p2);
   await tab(p2, 'today');
   await p2.getByTestId('restore-drive').click();
-  await expect(p2.locator('#toast')).toHaveText(/^Restored 1 items, 2 records from kirana-backup-/);
+  await expect(p2.locator('#toast')).toHaveText(/^Restored 1 items, 2 records from grocery-billing-backup-/);
   await expect(p2.getByTestId('t-bills')).toHaveText('1');
   await expect(p2.getByTestId('t-sales')).toHaveText('₹10.00');
   await ctx.close();

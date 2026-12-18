@@ -1,7 +1,12 @@
-// Settings that are not code.
+// Settings that are not code. None of these are secrets: Google and Firebase tie them
+// to this site's address and to the rules in firestore.rules, so they can live in this
+// public repo. See HANDOFF.md for how to make them.
 //
-// GOOGLE_CLIENT_ID turns on backup to Google Drive. It is the "OAuth client ID" of a
-// Google Cloud project (see HANDOFF.md, "Google Drive backup"). It is not a secret:
-// Google ties it to this site's address, so it can live in this public repo.
-// Leave it empty to hide the Drive buttons; file backup keeps working either way.
+// GOOGLE_CLIENT_ID: the "OAuth client ID" (Web application) of the shop's Google Cloud /
+// Firebase project. On its own it turns on backup to Google Drive.
 export const GOOGLE_CLIENT_ID = '';
+
+// FIREBASE: with GOOGLE_CLIENT_ID, turns on sync between phones. From the Firebase
+// console: Project settings → General → Your apps → Web app → apiKey and projectId.
+// Leave them empty and each phone keeps its own records, as before.
+export const FIREBASE = { apiKey: '', projectId: '' };

@@ -100,6 +100,19 @@ export function voidOf(sale) {
   return { type: 'void', of: sale.uid, lines, sub: neg(sale.sub), round: neg(sale.round), total: neg(sale.total), cost: neg(sale.cost) };
 }
 
+// The one order every phone agrees on: time, then the phone that made the record, then
+// that phone's own record number (oseq is kept from the phone that made it; seq is local).
+// On a single phone with a steady clock this is the same as seq order. With several
+// phones it lets each one replay the shared log to exactly the same stock and average.
+function pad(n, w) { const s = String(n); return s.length >= w ? s : '0'.repeat(w - s.length) + s; }
+export function eventKey(e) {
+  return pad(e.ts, 15) + '|' + (e.dev || '') + '|' + pad(e.oseq != null ? e.oseq : e.seq, 12);
+}
+export function byEventOrder(a, b) {
+  const x = eventKey(a), y = eventKey(b);
+  return x < y ? -1 : x > y ? 1 : 0;
+}
+
 // Apply one event to a state map { itemId: { stock, avg_cost } }. units: { itemId: unit }.
 // This is the single definition of how events move stock and average cost; the database
 // uses it when writing and rebuildFromEvents uses it when replaying.
@@ -151,7 +164,7 @@ export function applyEvent(state, e, units) {
 
 // Replay events in seq order into a fresh state.
 export function replay(events, units) {
-  const sorted = events.slice().sort((a, b) => a.seq - b.seq);
+  const sorted = events.slice().sort(byEventOrder);
   const state = {};
   for (const e of sorted) applyEvent(state, e, units);
   return state;

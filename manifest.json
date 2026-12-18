@@ -1,6 +1,6 @@
 {
-  "name": "Kirana billing",
-  "short_name": "Kirana",
+  "name": "Grocery Billing",
+  "short_name": "Grocery Billing",
   "description": "Billing, stock and profit for a small shop. Works offline.",
   "lang": "te",
   "start_url": "./index.html",

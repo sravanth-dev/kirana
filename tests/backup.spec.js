@@ -13,7 +13,7 @@ test('backup, restore in a fresh context, undo, add barcode', async ({ page, bro
   await expect(page.getByTestId('t-storage')).toHaveText(/^Storage protected: (yes|no)$/);
 
   const [download] = await Promise.all([page.waitForEvent('download'), page.getByTestId('backup').click()]);
-  expect(download.suggestedFilename()).toMatch(/^kirana-backup-\d{4}-\d\d-\d\d-\d{4}\.txt$/);
+  expect(download.suggestedFilename()).toMatch(/^grocery-billing-backup-\d{4}-\d\d-\d\d-\d{4}\.txt$/);
   const path = testInfo.outputPath('backup.txt');
   await download.saveAs(path);
   const data = JSON.parse(await readFile(path, 'utf8'));

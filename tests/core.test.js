@@ -225,7 +225,7 @@ test('undo B8 after P2: 44 biscuits at ₹8.75', () => {
   assert.equal(v.lines[0].amount, -rs(220));
   assert.equal(v.lines[0].cost, -rs(187));
   assert.equal(v.total, -rs(220));
-  events.push(Object.assign({ seq: 99, uid: 'v1', ts: 1, day: '2026-12-14' }, v));
+  events.push(Object.assign({ seq: 99, uid: 'v1', ts: 1765700000099, day: '2026-12-14' }, v));
   const state = replay(events, UNITS);
   assert.deepEqual(state.biscuit, { stock: 44, avg_cost: rs(8.75) });
   const t = dayTotals(events, UNITS);
@@ -291,7 +291,7 @@ test('buying-price correction: a cost event changes the average, keeps stock, an
 
   // After the day script, correct Oil to ₹140: replay and conservation still hold
   const events = dayEvents();
-  events.push(Object.assign({ seq: 99, uid: 'c1', ts: 1, day: '2026-12-14', type: 'cost' }, c));
+  events.push(Object.assign({ seq: 99, uid: 'c1', ts: 1765700000099, day: '2026-12-14', type: 'cost' }, c));
   const state = replay(events, UNITS);
   assert.deepEqual(state.oil, { stock: 8, avg_cost: rs(140) });
   const t = dayTotals(events, UNITS);

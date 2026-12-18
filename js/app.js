@@ -10,10 +10,14 @@ import {
   formatAmountQty, localDay, normalizeCode, stockValue, roundDiv, dayBills,
 } from './core.js';
 import { openKirana } from './db.js';
+import {
+  syncEnabled, deviceId, status as syncStatus, onSyncStatus, signedInEmail, renderSignInButton, signOut,
+  syncNow, startAutoSync, syncSoon, getMembers, setMembers,
+} from './sync.js';
 import { Scanner, beep, unlockAudio } from './scanner.js';
 import { driveEnabled, preloadGoogle, getToken, uploadBackup, latestBackup, downloadBackup } from './drive.js';
 
-export const VERSION = '0.5.0';
+export const VERSION = '0.6.0';
 const SHORT_VERSION = 'v' + VERSION.split('.').slice(0, 2).join('.');
 
 const params = new URLSearchParams(location.search);
@@ -123,6 +127,7 @@ let stockItem = null;       // item chosen on Stock In
 let todayDay = localDay(Date.now());
 let scanner = null;
 let saving = false;
+let needRebuild = false;     // records from another phone came out of order: rebuild averages when the cart is empty
 
 async function loadItems() {
   const list = await K.listItems(true);
@@ -327,6 +332,7 @@ async function saveBill() {
     await loadItems();
     toast('Saved ' + formatPrice(ev.total));
     updateBackupBanner();
+    if (needRebuild && !cart.length) await rebuildNow();
   } catch (err) {
     toast('Not saved: ' + err.message);
   } finally {
@@ -574,6 +580,7 @@ function openAddCode(item) {
     beep();
     try {
       const it = await K.addCode(item.id, c);
+      syncSoon();
       putItem(it);
       toast('Barcode added');
       openItemForm({ item: it });
@@ -743,6 +750,7 @@ async function deleteTap(it, btn) {
   clearTimeout(deleteTimer);
   try {
     const d = await K.deleteItem(it.id);
+    syncSoon();
     await loadItems();
     toast('Deleted ' + label(d));
   } catch (e) {
@@ -772,6 +780,7 @@ async function renderToday() {
     line('Cost of items sold', formatRupees(t.cost), 't-cost'),
     line('Profit on items', formatRupees(t.profit), 't-profit')));
   renderBillList(s, events);
+  renderSyncSection(s);
   await renderTodayExtras(s);
 }
 
@@ -826,6 +835,138 @@ function renderBillList(s, events) {
   s.appendChild(wrap);
 }
 
+// ---- sync between phones (Today screen, banner, people) ----
+
+function syncTimeText(ts) {
+  if (!ts) return 'never';
+  const t = new Date(ts).toTimeString().slice(0, 5);
+  return localDay(ts) === localDay(Date.now()) ? 'today ' + t : dayLabel(localDay(ts)) + ' ' + t;
+}
+
+function renderSyncSection(s) {
+  if (!syncEnabled()) return;
+  const sect = h('div', { class: 'section', 'data-testid': 'sync' });
+  sect.appendChild(h('div', { class: 'big', text: 'Sync between phones' }));
+  if (!signedInEmail()) {
+    const msg = h('div', { 'data-testid': 'sync-msg' });
+    const slot = h('div', { class: 'gsi', 'data-testid': 'sync-signin' });
+    sect.appendChild(h('div', { text: 'Sign in with a Google account the shop owner has added. Once per phone.' }));
+    sect.appendChild(slot);
+    sect.appendChild(msg);
+    renderSignInButton(slot, (e) => {
+      if (e) { msg.textContent = 'Sign-in failed: ' + e.message; msg.className = 'err'; return; }
+      toast('Signed in as ' + signedInEmail());
+      syncNow(K).then(onSynced);
+      if (tab === 'today') renderToday();
+    });
+    s.appendChild(sect);
+    return;
+  }
+  const st = syncStatus;
+  const bad = st.state === 'denied' || st.state === 'error' || st.state === 'signed-out';
+  sect.appendChild(h('div', { 'data-testid': 'sync-who', text: 'Signed in as ' + signedInEmail() }));
+  sect.appendChild(h('div', { 'data-testid': 'sync-state', class: bad ? 'red' : '',
+    text: st.state === 'syncing' ? 'Syncing…'
+      : st.state === 'offline' ? 'No internet: bills are kept and sent later'
+      : bad ? st.error
+      : 'Last sync: ' + syncTimeText(st.last) }));
+  sect.appendChild(h('div', { 'data-testid': 'sync-waiting', class: st.waiting ? 'red' : '', text: 'Waiting to send: ' + st.waiting }));
+  sect.appendChild(h('button', { type: 'button', class: 'primary', 'data-testid': 'sync-now', onclick: () => syncNow(K).then(onSynced) }, 'Sync now'));
+  sect.appendChild(h('button', { type: 'button', 'data-testid': 'sync-people', onclick: openPeople }, 'People who can use this shop'));
+  sect.appendChild(h('button', { type: 'button', 'data-testid': 'sync-signout', onclick: () => { signOut(); renderToday(); } }, 'Sign out of sync on this phone'));
+  s.appendChild(sect);
+}
+
+// After a sync: show what other phones did. Averages are rebuilt in the shared order when
+// records came out of order, but only between customers (empty cart), never mid-bill.
+async function onSynced(r) {
+  if (r && r.outOfOrder) needRebuild = true;
+  if (needRebuild && !cart.length) { await rebuildNow(); return; }
+  if (r && r.added) await refreshAfterSync();
+  else updateSyncBanner();
+}
+
+async function rebuildNow() {
+  needRebuild = false;
+  await K.rebuildFromEvents(true);
+  await refreshAfterSync();
+}
+
+async function refreshAfterSync() {
+  await loadItems();
+  if (sheet) { updateSyncBanner(); return; } // don't redraw under an open form
+  if (tab === 'items') renderItems();
+  else if (tab === 'today') renderToday();
+  else if (tab === 'stockin') renderStockIn();
+  updateBackupBanner();
+  updateSyncBanner();
+}
+
+// Redraw only the sync box on Today (the status changes while the screen is open).
+function renderSyncOnly() {
+  const old = document.querySelector('#s-today [data-testid="sync"]');
+  if (!old) return;
+  if (!signedInEmail() && old.querySelector('.gsi')) return; // still signed out: keep Google's button as it is
+  const tmp = h('div');
+  renderSyncSection(tmp);
+  if (tmp.firstChild) old.parentNode.replaceChild(tmp.firstChild, old);
+}
+
+function updateSyncBanner() {
+  const b = $('sync-banner');
+  if (!b) return;
+  const st = syncStatus;
+  let text = '';
+  if (syncEnabled() && !signedInEmail()) text = 'Sync is off on this phone: tap to sign in';
+  else if (st.state === 'denied') text = 'This Google account may not sync: tap for details';
+  else if (st.waiting && st.last && Date.now() - st.last > 3600000) text = 'Not synced for over an hour: tap to check';
+  b.textContent = text;
+  b.hidden = !text;
+}
+
+function openPeople() {
+  const list = h('ul', { class: 'people', 'data-testid': 'people-list' });
+  const input = h('input', { type: 'email', inputmode: 'email', autocomplete: 'off', placeholder: 'name@gmail.com', 'data-testid': 'people-email' });
+  const msg = h('div', { 'data-testid': 'people-msg' });
+  let emails = [];
+  const draw = () => {
+    clear(list);
+    if (!emails.length) list.appendChild(h('li', { class: 'empty', text: 'Only the owner so far.' }));
+    for (const e of emails) {
+      list.appendChild(h('li', { class: 'person', 'data-testid': 'person' }, h('span', { text: e }),
+        h('button', { type: 'button', class: 'danger', 'data-testid': 'person-remove', onclick: () => save(emails.filter((x) => x !== e)) }, 'Remove')));
+    }
+  };
+  const save = async (next) => {
+    msg.textContent = 'Saving…';
+    msg.className = '';
+    try {
+      emails = await setMembers(next);
+      msg.textContent = 'Saved';
+      draw();
+    } catch (e) {
+      msg.textContent = e.message;
+      msg.className = 'err';
+    }
+  };
+  const add = () => {
+    const v = input.value.trim().toLowerCase();
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v)) { msg.textContent = 'Type a Google email address'; msg.className = 'err'; return; }
+    input.value = '';
+    save(emails.concat([v]));
+  };
+  openSheet('people', h('div', { class: 'form', 'data-testid': 'people' },
+    h('div', { class: 'big', text: 'People who can use this shop' }),
+    h('div', { class: 'muted', text: 'The owner can always use it. Add the Google account of each person who bills or stocks; they sign in once on their phone. Only the owner can change this list.' }),
+    list,
+    h('label', { class: 'stack' }, h('span', { text: 'Google email to add' }), input),
+    h('button', { type: 'button', class: 'primary', 'data-testid': 'people-add', onclick: add }, 'Add'),
+    msg,
+    h('button', { type: 'button', onclick: closeSheet }, 'Close')));
+  msg.textContent = 'Loading…';
+  getMembers().then((e) => { emails = e; msg.textContent = ''; draw(); }, (e) => { msg.textContent = e.message; msg.className = 'err'; });
+}
+
 // ---- undo, backup, restore, storage protection (Today screen) ----
 
 let undoArmedUntil = 0;
@@ -845,6 +986,7 @@ async function renderTodayExtras(s) {
     }
     undoArmedUntil = 0;
     const v = await K.undoLastSale();
+    syncSoon();
     await loadItems();
     toast(v ? 'Undone ' + formatPrice(-v.total) : 'Nothing to undo');
     renderToday();
@@ -918,7 +1060,7 @@ function backupAge(ts) {
 function backupName() {
   const d = new Date();
   const p = (n) => (n < 10 ? '0' : '') + n;
-  return 'kirana-backup-' + localDay(d.getTime()) + '-' + p(d.getHours()) + p(d.getMinutes()) + '.txt';
+  return 'grocery-billing-backup-' + localDay(d.getTime()) + '-' + p(d.getHours()) + p(d.getMinutes()) + '.txt';
 }
 
 // BACKUP NOW. With Google Drive set up (js/config.js), the backup goes to the shop's
@@ -954,7 +1096,7 @@ async function backupFile(given) {
   // Tests can't drive the share sheet, so ?test=1 always downloads.
   if (!TEST && file && navigator.canShare && navigator.canShare({ files: [file] })) {
     try {
-      await navigator.share({ files: [file], title: name, text: 'Kirana backup ' + localDay(Date.now()) });
+      await navigator.share({ files: [file], title: name, text: 'Grocery Billing backup ' + localDay(Date.now()) });
       markBackedUp(data, 'file');
       return;
     } catch (e) {
@@ -979,12 +1121,17 @@ function markBackedUp(data, where) {
 }
 
 // Red banner on every screen while today's backup is not done and there is data to lose.
+// While sync works, the shop's records are already off the phone (in Firebase), so a
+// sync today counts as today's backup.
 async function updateBackupBanner() {
   const b = $('backup-banner');
   if (!K) return;
+  syncSoon();
   const last = Number(localStorage.getItem('kirana.lastBackup') || 0);
+  const today = localDay(Date.now());
+  const synced = signedInEmail() && syncStatus.last && localDay(syncStatus.last) === today && syncStatus.state !== 'denied';
   const c = await K.counts();
-  b.hidden = !(c.items || c.events) || (last && localDay(last) === localDay(Date.now()));
+  b.hidden = !(c.items || c.events) || (last && localDay(last) === today) || !!synced;
 }
 
 // Free space Chrome allows this app, roughly what is left on the phone.
@@ -1083,13 +1230,16 @@ async function boot() {
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('sw.js').then(watchForUpdate).catch(() => { /* the app still works online */ });
   }
-  K = await openKirana();
+  K = await openKirana({ dev: syncEnabled() ? deviceId() : '', sync: syncEnabled() });
   await loadItems();
   await protectStorage();
   $('backup-banner').addEventListener('click', () => backupNow().then(() => { if (tab === 'today') renderToday(); }));
   $('update-banner').addEventListener('click', () => toast('Close the app from recent apps, then open it again'));
   updateBackupBanner();
   preloadGoogle();
+  $('sync-banner').addEventListener('click', () => showTab('today'));
+  onSyncStatus(() => { updateSyncBanner(); if (tab === 'today' && !sheet) renderSyncOnly(); });
+  updateSyncBanner();
 
   scanner = new Scanner({ video: $('video'), onCode: onCode, onState: setCamStatus });
   document.addEventListener('visibilitychange', () => { if (!NOCAM) scanner.onVisibility(); });
@@ -1099,10 +1249,12 @@ async function boot() {
   window.eventsForDay = (d) => K.eventsForDay(d || localDay(Date.now()));
   window.rebuildFromEvents = () => K.rebuildFromEvents();
   window.__app = app;
+  window.__syncNow = () => syncNow(K).then(onSynced);
   if (TEST) window.__scan = (code, hold) => scanner.feed(code, hold);
 
   renderCart();
   showTab('bill');
+  startAutoSync(K, onSynced);
   document.body.setAttribute('data-ready', '1');
   window.dispatchEvent(new Event('kirana-ready'));
 }

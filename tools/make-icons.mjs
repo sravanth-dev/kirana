@@ -1,5 +1,5 @@
 // Generates the app icons (icons/*.png) with no image library: a tiny PNG encoder
-// drawing a flat design (a white "K" on dark green). Run: node tools/make-icons.mjs
+// drawing a flat design (a white "G" on dark green). Run: node tools/make-icons.mjs
 import { deflateSync } from 'node:zlib';
 import { mkdirSync, writeFileSync } from 'node:fs';
 
@@ -40,18 +40,16 @@ function png(size, pixel) {
 
 const GREEN = [11, 93, 30], WHITE = [255, 255, 255];
 
-// A "K" inside a unit square: scale < 1 keeps it inside the maskable safe zone.
+// A "G" (Grocery Billing) inside a unit square: scale < 1 keeps it inside the maskable safe zone.
 function design(scale) {
   return (u, v) => {
     const x = (u - 0.5) / scale + 0.5, y = (v - 0.5) / scale + 0.5;
-    const inBox = x > 0.2 && x < 0.82 && y > 0.18 && y < 0.82;
-    if (!inBox) return GREEN;
-    if (x < 0.36) return WHITE; // stem
-    // two diagonal strokes meeting at the middle of the stem
-    const t = 0.11;
-    const upper = Math.abs((y - 0.5) + (x - 0.36) * (0.32 / 0.44)) < t * 0.9 && y <= 0.52;
-    const lower = Math.abs((y - 0.5) - (x - 0.36) * (0.32 / 0.44)) < t * 0.9 && y >= 0.48;
-    return upper || lower ? WHITE : GREEN;
+    const dx = x - 0.5, dy = y - 0.5;
+    const r = Math.sqrt(dx * dx + dy * dy);
+    const ring = r > 0.2 && r < 0.33 && !(dx > 0 && dy > -0.24 && dy < 0.02); // open on the upper right
+    const bar = y > 0.48 && y < 0.6 && x > 0.5 && x < 0.83 && r < 0.33;
+    const spur = x > 0.71 && x < 0.83 && y > 0.48 && r < 0.33;
+    return ring || bar || spur ? WHITE : GREEN;
   };
 }
 
