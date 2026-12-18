@@ -15,6 +15,8 @@ Two or three phones can now share one shop. Each phone keeps working on its own,
 
 Sync stays off until `js/config.js` holds three values from your own Firebase project. Use the Google account that should own the shop's data.
 
+Done in version 0.6.1: `js/config.js` now holds the Firebase project `grocery-billing-c66d0` and its Client ID, so sync and Drive backup are switched on. The steps stay here in case the project ever has to be made again.
+
 1. Open https://console.firebase.google.com/ → **Create a project** → name it `grocery-billing` → Google Analytics can be off → Create.
 2. **Build → Authentication → Get started → Sign-in method → Google → Enable**. Pick your email as the support email → Save. Then **Settings → Authorized domains → Add domain** → `sravanth-dev.github.io`.
 3. **Build → Firestore Database → Create database** → location **asia-south1 (Mumbai)** → **Start in production mode** → Create. Open its **Rules** tab, replace everything with the contents of `firestore.rules` from the repo, change `OWNER_EMAIL` to your Google address in lower case, and **Publish**.

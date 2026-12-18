@@ -1,5 +1,5 @@
 // Phase 6: the whole section 6 day script through the real screens, scans via __scan.
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures.js';
 import { openApp, playDayScript, expectEndState, expectToday } from './helpers.js';
 
 test('day script through the screens gives section 6 numbers', async ({ page }) => {

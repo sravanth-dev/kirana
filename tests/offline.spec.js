@@ -1,6 +1,6 @@
 // Phase 8: the app reloads offline from the service worker cache and saves a scanned bill;
 // with the CPU slowed 6x, every tap updates the cart within 100 ms.
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures.js';
 import { readFileSync, readdirSync } from 'node:fs';
 import { openApp, register, scan, tab, save, keys, CODES } from './helpers.js';
 

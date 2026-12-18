@@ -1,5 +1,5 @@
 // Deleting an item and correcting its buying price, through the screens.
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures.js';
 import { openApp, playDayScript, register, tab, scan, save, itemRow, CODES } from './helpers.js';
 
 test('delete takes two taps, frees the barcode and keeps the history', async ({ page }) => {

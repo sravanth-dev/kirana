@@ -1,7 +1,7 @@
 // Google Drive backup and restore, against a fake Google sign-in and a fake Drive
 // (the real ones need the shop's Google account). The routes stand in for
 // accounts.google.com and www.googleapis.com; the app code runs unchanged.
-import { test, expect } from '@playwright/test';
+import { test, expect, shopOff } from './fixtures.js';
 import { openApp, register, tab, scan, save, CODES } from './helpers.js';
 
 test.use({ serviceWorkers: 'block' }); // so the routed config.js is the one the page uses
@@ -102,6 +102,7 @@ test('backup to Google Drive keeps the newest 30, and a fresh phone restores fro
 
   // A fresh phone (or Chrome's data cleared): restore from Drive
   const ctx = await browser.newContext(Object.assign({}, testInfo.project.use, { serviceWorkers: 'block' }));
+  await shopOff(ctx);
   const p2 = await ctx.newPage();
   await wire(p2, drive);
   await openApp(p2);

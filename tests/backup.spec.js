@@ -1,6 +1,6 @@
 // Phase 7: backup holds 5 items and 15 events; restore in a fresh browser context
 // reproduces the Today screen; undo B8 after P2 gives 44 biscuits at ₹8.75; add barcode.
-import { test, expect } from '@playwright/test';
+import { test, expect, shopOff } from './fixtures.js';
 import { readFile } from 'node:fs/promises';
 import { openApp, playDayScript, expectEndState, expectToday, tab, scan, itemRow, save, CODES } from './helpers.js';
 
@@ -29,6 +29,7 @@ test('backup, restore in a fresh context, undo, add barcode', async ({ page, bro
 
   // Restore in a fresh browser context (a new phone, or Chrome's data cleared)
   const ctx = await browser.newContext(testInfo.project.use);
+  await shopOff(ctx);
   const p2 = await ctx.newPage();
   await openApp(p2);
   await tab(p2, 'today');

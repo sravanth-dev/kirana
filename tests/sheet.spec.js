@@ -1,6 +1,6 @@
 // Phase 2 check: the code sheet renders, prints to code-sheet.pdf, and the vendored
 // ZXing polyfill decodes every one of K01..K24 from the rendered page.
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures.js';
 import { fileURLToPath } from 'node:url';
 
 const CODES = Array.from({ length: 24 }, (_, i) => 'K' + String(i + 1).padStart(2, '0'));

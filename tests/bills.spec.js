@@ -1,5 +1,5 @@
 // Today: each bill on its own, under the same day totals.
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures.js';
 import { openApp, playDayScript, tab } from './helpers.js';
 
 test('Today lists each bill with its total and profit, and opens one to show its items', async ({ page }) => {

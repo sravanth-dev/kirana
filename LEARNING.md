@@ -134,7 +134,7 @@ The page fills `height: 100%`, not `100vh`. On Android Chrome, `100vh` is the he
 
 ## 6. drive.js: backup to Google Drive
 
-**What it does.** Uploads the same JSON backup that BACKUP NOW makes into a "Kirana backups" folder in the shop's Google Drive. It keeps the newest 30, and on an empty app it restores the newest one. It is switched on by `GOOGLE_CLIENT_ID` in `js/config.js`.
+**What it does.** Uploads the same JSON backup that BACKUP NOW makes into a "Grocery Billing backups" folder in the shop's Google Drive. It keeps the newest 30, and on an empty app it restores the newest one. It is switched on by `GOOGLE_CLIENT_ID` in `js/config.js`.
 
 **Under the hood.** Google Identity Services' token model: `initTokenClient` plus `requestAccessToken` open Google's sign-in window and return an access token that lasts about an hour. The token rides in an `Authorization: Bearer` header on plain `fetch` calls to the Drive REST API. Those calls find or create the folder, do one multipart upload (a JSON metadata part, then the backup text), list the folder newest first, and PATCH old files to `trashed: true`. The `drive.file` scope means the app can see only the files it made.
 
@@ -166,6 +166,7 @@ The page fills `height: 100%`, not `100vh`. On Android Chrome, `100vh` is the he
 - **Item changes.** Names, prices, barcodes, hidden and deleted now travel as `item` records, so the log holds everything another phone needs.
 - **Order.** `eventKey` (time, phone id, that phone's own number) gives every phone the same order, so replaying gives the same stock and averages everywhere.
 - **Rules.** `firestore.rules` lets only listed people in, and makes the shared log append-only on Google's side.
+- **Tests never touch the shop.** `js/config.js` holds the shop's real IDs. `tests/fixtures.js` gives every browser test an empty config and blocks Google's addresses; the Drive and sync specs then route in fake Google and Firebase servers.
 
 **ECE analogy.** Two shift registers clocked by different clocks, feeding one FIFO. Each register keeps its own copy. The FIFO only ever appends. The timestamp plus a fixed tiebreak is the arbiter, so every reader sees the same sequence.
 

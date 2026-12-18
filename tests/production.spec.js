@@ -1,6 +1,6 @@
 // Production checks: the tab bar stays on screen when the visible height is short
 // (Android Chrome's address bar), the backup reminder, and disabled buttons look disabled.
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures.js';
 import { openApp, register, tab, scan, save, CODES } from './helpers.js';
 
 test('the tab bar and SAVE stay inside the visible screen at any height', async ({ page }) => {

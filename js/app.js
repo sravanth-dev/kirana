@@ -17,7 +17,7 @@ import {
 import { Scanner, beep, unlockAudio } from './scanner.js';
 import { driveEnabled, preloadGoogle, getToken, uploadBackup, latestBackup, downloadBackup } from './drive.js';
 
-export const VERSION = '0.6.0';
+export const VERSION = '0.6.1';
 const SHORT_VERSION = 'v' + VERSION.split('.').slice(0, 2).join('.');
 
 const params = new URLSearchParams(location.search);

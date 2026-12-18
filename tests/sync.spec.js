@@ -1,7 +1,7 @@
 // Sync between phones, against a fake Google sign-in and a fake Firebase (Auth and
 // Firestore REST) that apply the same rules as firestore.rules: members only, owner
 // edits the people list, records can only be added, never changed.
-import { test, expect } from '@playwright/test';
+import { test, expect, shopOff } from './fixtures.js';
 import { openApp, register, tab, scan, save, itemRow, keys, CODES } from './helpers.js';
 
 test.use({ serviceWorkers: 'block' });
@@ -99,6 +99,7 @@ async function wire(ctx, fb, email) {
 
 async function phone(browser, testInfo, fb, email) {
   const ctx = await browser.newContext(Object.assign({}, testInfo.project.use, { serviceWorkers: 'block' }));
+  await shopOff(ctx);
   await wire(ctx, fb, email);
   const page = await ctx.newPage();
   await openApp(page);

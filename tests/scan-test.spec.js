@@ -1,5 +1,5 @@
 // Phase 2: the scan test page loads, finds a detector and lists the supported formats.
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures.js';
 
 test('scan test page lists formats from a detector', async ({ page }) => {
   await page.goto('scan-test.html');
