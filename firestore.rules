@@ -22,7 +22,6 @@ service cloud.firestore {
       allow get, list: if mine(shop);
       allow create: if mine(shop)
         && request.resource.data.uid == uid
-        && request.resource.data.at == request.time
         && request.resource.data.j is string
         && request.resource.data.j.size() < 500000;
       allow update, delete: if false;
