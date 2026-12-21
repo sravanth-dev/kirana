@@ -161,7 +161,7 @@ The page fills `height: 100%`, not `100vh`. On Android Chrome, `100vh` is the he
 
 **Under the hood.**
 - **Sign-in.** Google's "Sign in with Google" button returns an ID token. Firebase Auth's REST call `accounts:signInWithIdp` turns it into a Firebase session with a refresh token, kept in localStorage, so the phone stays signed in.
-- **Upload.** The phone sends its own records after a cursor on its local `seq`, in one `batchWrite`. Each document is named by the record's `uid` and may only be created (`exists: false`), so a repeat is harmless.
+- **Upload.** The phone sends its own records after a cursor on its local `seq`, in one `commit`. Each document is named by the record's `uid` and may only be created (`exists: false`). A commit is all or nothing, so if some records were already sent (the answer got lost), the page is sent again one record at a time and the ones already there are skipped. Not `batchWrite`: the real Firestore refused it from the phones even when the rules allowed the writes.
 - **Download.** `runQuery` fetches the records after a cursor on the server's arrival time `at` (plus the document name, because a whole batch arrives at the same instant). `db.mergeRemote` adds the records and applies them to the items, all in one IndexedDB transaction.
 - **Item changes.** Names, prices, barcodes, hidden and deleted now travel as `item` records, so the log holds everything another phone needs.
 - **Order.** `eventKey` (time, phone id, that phone's own number) gives every phone the same order, so replaying gives the same stock and averages everywhere.

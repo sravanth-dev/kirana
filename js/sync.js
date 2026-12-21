@@ -164,7 +164,12 @@ async function firestore(method, url, body, step) {
   const msg = (j.error && j.error.message) || '';
   if (r.status === 403) throw new SyncError(DENIED + why(step, msg), 'denied');
   if (r.status === 404 && method === 'GET') return null;
-  if (!r.ok) throw new Error('Firebase error ' + r.status + why(step, msg));
+  if (!r.ok) {
+    const err = new Error('Firebase error ' + r.status + why(step, msg));
+    const code = (j.error && j.error.status) || '';
+    err.exists = code === 'ALREADY_EXISTS' || code === 'FAILED_PRECONDITION' || r.status === 409;
+    throw err;
+  }
   return j;
 }
 
@@ -199,16 +204,25 @@ async function upload(K) {
       currentDocument: { exists: false },
       updateTransforms: [{ fieldPath: 'at', setToServerValue: 'REQUEST_TIME' }],
     }));
-    const r = await firestore('POST', DOCS() + ':batchWrite', { writes: writes }, 'upload');
-    const st = r.status || [];
-    for (let i = 0; i < page.events.length; i++) {
-      const code = (st[i] && st[i].code) || 0;
-      // 0 saved; 6 or 9: already there (sent before, but the answer was lost)
-      if (code === 0 || code === 6 || code === 9) continue;
-      if (i > 0) localStorage.setItem(UP, String(page.events[i - 1].seq));
-      const msg = (st[i] && st[i].message) || '';
-      if (code === 7) throw new SyncError(DENIED + why('upload ' + page.events[i].type, msg), 'denied');
-      throw new Error('Upload failed (' + code + ')' + why('upload ' + page.events[i].type, msg));
+    // commit, not batchWrite: the real Firestore refused every batchWrite from the phones
+    // ("Missing or insufficient permissions") even with rules that allow the writes; Firebase's
+    // own web library uses commit. A commit is all or nothing, so when some of these
+    // records were already sent (the answer was lost last time), send them one at a time and
+    // skip the ones that are there.
+    try {
+      await firestore('POST', DOCS() + ':commit', { writes: writes }, 'upload');
+    } catch (e) {
+      if (!e.exists) throw e;
+      for (let i = 0; i < writes.length; i++) {
+        try {
+          await firestore('POST', DOCS() + ':commit', { writes: [writes[i]] }, 'upload ' + page.events[i].type);
+        } catch (e1) {
+          if (!e1.exists) {
+            if (i > 0) localStorage.setItem(UP, String(page.events[i - 1].seq));
+            throw e1;
+          }
+        }
+      }
     }
     up = page.last;
     localStorage.setItem(UP, String(up));

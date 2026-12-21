@@ -17,7 +17,7 @@ import {
 import { Scanner, beep, unlockAudio } from './scanner.js';
 import { driveEnabled, preloadGoogle, getToken, uploadBackup, latestBackup, downloadBackup } from './drive.js';
 
-export const VERSION = '0.7.1';
+export const VERSION = '0.7.2';
 const SHORT_VERSION = 'v' + VERSION.split('.').slice(0, 2).join('.');
 
 const params = new URLSearchParams(location.search);
@@ -761,9 +761,17 @@ async function deleteTap(it, btn) {
 
 // ---- Today ----
 
+// Each draw gets a number. Draws can overlap (a tab tap while a sync redraws), and each one
+// waits on the database, so a draw that a newer one has overtaken stops instead of adding a
+// second copy of the screen.
+let todayGen = 0;
+
 async function renderToday() {
+  const gen = ++todayGen;
+  const alive = () => gen === todayGen;
   const s = $('s-today');
   const events = await K.eventsForDay(todayDay);
+  if (!alive()) return;
   const units = {};
   items.forEach((it, id) => { units[id] = it.unit; });
   const t = dayTotals(events, units);
@@ -781,7 +789,7 @@ async function renderToday() {
     line('Profit on items', formatRupees(t.profit), 't-profit')));
   renderBillList(s, events);
   renderSyncSection(s);
-  await renderTodayExtras(s);
+  await renderTodayExtras(s, alive);
 }
 
 // ---- each bill of the day (Today screen) ----
@@ -926,7 +934,7 @@ function updateSyncBanner() {
 // ---- undo, backup, restore, storage protection (Today screen) ----
 
 let undoArmedUntil = 0;
-async function renderTodayExtras(s) {
+async function renderTodayExtras(s, alive) {
   const last = await K.lastSale();
   const undoBtn = h('button', { type: 'button', class: 'danger', 'data-testid': 'undo', disabled: !last }, bi('undo'));
   const undoNote = h('div', { 'data-testid': 'undo-note' });
@@ -1002,6 +1010,7 @@ async function renderTodayExtras(s) {
     sect.appendChild(h('label', { class: 'stack' }, h('span', { text: 'Restore from a backup file (only on an empty app)' }), file));
     sect.appendChild(msg);
   }
+  if (alive && !alive()) return; // a newer draw of Today has taken over
   s.appendChild(sect);
 }
 

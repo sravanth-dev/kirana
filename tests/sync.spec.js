@@ -54,18 +54,20 @@ async function wire(ctx, fb, email) {
     const denied = () => json(route, { error: { code: 403, message: 'Missing or insufficient permissions.' } }, 403);
     const url = new URL(req.url());
     const path = decodeURIComponent(url.pathname);
-    if (path.endsWith('/documents:batchWrite')) {
-      const t = fb.at();
-      const status = JSON.parse(req.postData()).writes.map((w) => {
+    if (path.endsWith('/documents:batchWrite')) return denied(); // the real one refused it from phones
+    if (path.endsWith('/documents:commit')) {
+      // All or nothing, like Firestore: any refused write refuses the whole commit
+      const writes = JSON.parse(req.postData()).writes;
+      for (const w of writes) {
         const name = w.update.name;
-        if (name.indexOf(mine + '/events/') < 0) return { code: 7, message: 'Missing or insufficient permissions.' };
-        if (fb.docs.has(name)) return { code: 6, message: 'already exists' };
-        const fields = Object.assign({}, w.update.fields, { at: { timestampValue: t } });
-        if (fields.uid.stringValue !== name.split('/').pop()) return { code: 7, message: 'uid must match' };
-        fb.docs.set(name, { name, fields });
-        return {};
-      });
-      return json(route, { writeResults: status.map(() => ({})), status });
+        if (name.indexOf(mine + '/events/') < 0) return denied();
+        if (w.update.fields.uid.stringValue !== name.split('/').pop()) return denied();
+        if (fb.docs.has(name)) return json(route, { error: { code: 409, status: 'ALREADY_EXISTS', message: 'Document already exists: ' + name } }, 409);
+      }
+      const t = fb.at();
+      for (const w of writes) fb.docs.set(w.update.name, { name: w.update.name, fields: Object.assign({}, w.update.fields, { at: { timestampValue: t } }) });
+      fb.commits = (fb.commits || 0) + 1;
+      return json(route, { writeResults: writes.map(() => ({})), commitTime: t });
     }
     if (path.endsWith(':runQuery')) {
       if (!path.endsWith(mine + ':runQuery')) return denied();
@@ -196,6 +198,14 @@ test('a phone offline keeps billing and sends everything when the internet retur
   await B.ctx.setOffline(false);
   await syncNow(b);
   await expect(b.getByTestId('sync-waiting')).toHaveText('Waiting to send: 0');
+
+  // An answer got lost: B sends everything again. Records already there are skipped, not doubled.
+  const before = fb.docs.size;
+  await b.evaluate(() => { for (const k of Object.keys(localStorage)) if (k.indexOf('kirana.sync.up.') === 0) localStorage.setItem(k, '0'); });
+  await syncNow(b);
+  await expect(b.getByTestId('sync-waiting')).toHaveText('Waiting to send: 0');
+  await expect(b.getByTestId('sync-state')).toHaveText(/^Last sync: today/);
+  expect(fb.docs.size).toBe(before);
   await syncNow(a);
   await tab(a, 'items');
   expect((await itemRow(a, 'Sugar')).stock).toBe('49 kg');
