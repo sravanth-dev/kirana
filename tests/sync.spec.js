@@ -211,3 +211,57 @@ test('a phone offline keeps billing and sends everything when the internet retur
   expect((await itemRow(a, 'Sugar')).stock).toBe('49 kg');
   for (const p of [A, B]) await p.ctx.close();
 });
+
+test('a backup file from the old phone, added on a signed-in phone, reaches every phone of the account', async ({ browser }, testInfo) => {
+  test.setTimeout(120000);
+  const fb = fakeFirebase();
+
+  // The old phone, never signed in: its items and a bill, saved as a backup file
+  const octx = await browser.newContext(Object.assign({}, testInfo.project.use, { serviceWorkers: 'block' }));
+  await shopOff(octx);
+  const o = await octx.newPage();
+  await openApp(o);
+  await register(o, CODES.biscuit, { te: 'బిస్కెట్', en: 'Biscuit', unit: 'pc', sell: '10', buy: '8.50', stock: '24' });
+  await register(o, CODES.oil, { te: 'నూనె', en: 'Oil 1L', unit: 'pc', sell: '150', buy: '130', stock: '10' });
+  await tab(o, 'bill');
+  await scan(o, CODES.oil);
+  await save(o, '₹150');
+  await tab(o, 'today');
+  const [download] = await Promise.all([o.waitForEvent('download'), o.getByTestId('backup').click()]);
+  const path = testInfo.outputPath('old-phone.txt');
+  await download.saveAs(path);
+
+  // The testing phone: signed in, with a test item of its own and a bill
+  const T = await phone(browser, testInfo, fb, OWNER);
+  const t = T.page;
+  await signIn(t, OWNER);
+  await register(t, 'K01', { te: 'చక్కెర', en: 'Sugar', unit: 'g', sell: '48', buy: '42', stock: '5' });
+  await tab(t, 'today');
+  await t.getByTestId('merge-file').setInputFiles(path);
+  await expect(t.getByTestId('merge-msg')).toHaveText(/^Added \d+ records \(2 items\) from old-phone\.txt\.$/);
+  await syncNow(t);
+  await tab(t, 'today');
+  await expect(t.getByTestId('sync-waiting')).toHaveText('Waiting to send: 0');
+  await expect(t.getByTestId('undo')).toBeDisabled(); // the old phone's bill is not this phone's to undo
+  await tab(t, 'items');
+  expect(await itemRow(t, 'Oil 1L')).toEqual({ stock: '9 pc', stockRed: false, sell: '₹150', avg: '₹130.00' });
+
+  // Adding the same file again adds nothing
+  await tab(t, 'today');
+  await t.getByTestId('merge-file').setInputFiles(path);
+  await expect(t.getByTestId('merge-msg')).toHaveText('Nothing new: everything in old-phone.txt is already here.');
+
+  // Another phone on the same account gets all three items and the bill
+  const N = await phone(browser, testInfo, fb, OWNER);
+  const n = N.page;
+  await signIn(n, OWNER);
+  await syncNow(n);
+  await tab(n, 'items');
+  expect(await itemRow(n, 'Oil 1L')).toEqual({ stock: '9 pc', stockRed: false, sell: '₹150', avg: '₹130.00' });
+  expect(await itemRow(n, 'Biscuit')).toEqual({ stock: '24 pc', stockRed: false, sell: '₹10', avg: '₹8.50' });
+  expect((await itemRow(n, 'Sugar')).stock).toBe('5 kg');
+  await tab(n, 'today');
+  await expect(n.getByTestId('t-bills')).toHaveText('1');
+  for (const p of [T, N]) await p.ctx.close();
+  await octx.close();
+});

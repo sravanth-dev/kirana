@@ -5,6 +5,17 @@
 - Code sheet to print: https://sravanth-dev.github.io/kirana/code-sheet.pdf (also `code-sheet.pdf` in the repo)
 - Repo: https://github.com/sravanth-dev/kirana (public, Pages from `main`, root folder)
 
+## Version 0.8: add a backup file to a phone that already has records
+
+Today → **Add a backup file from another phone** (shown when the phone already has items; an empty phone still has Restore). Pick a backup file made on another phone. Its items and bills are added to this phone's own, and nothing is replaced. When the phone is signed in to sync, they then go up to the shop, so every phone on that Google account gets them.
+
+- Adding the same file twice adds nothing.
+- Bills from the file never count as this phone's last bill, so Undo can't undo them.
+- If the file has a barcode that an item on this phone already uses, the message lists it. One of the two items keeps the barcode (the same one on every phone). Delete the duplicate in Items, then add the barcode again to the item you keep.
+- Test items you don't want: delete them in Items. The delete reaches every phone. Their old records stay in the history.
+
+**Version 0.7.2** fixed sync itself: the real Firestore refused every upload made with `batchWrite`, so uploads now use `commit`. It also fixed Today sometimes showing its lower half twice. The Firebase rules no longer check the server time (see `firestore.rules`); those rules are published.
+
 ## Version 0.7: one Google account is one shop
 
 Sync no longer has an owner email or a People list. Every phone signed in with the **same Google account** shares the same items, bills and stock. A different Google account gets its own separate, empty shop. Each account's records sit in Firebase under `shops/<account id>/events`, and the rules (`firestore.rules`) let an account read and add only its own records. There is nothing in them to fill in.

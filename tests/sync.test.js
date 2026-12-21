@@ -154,3 +154,70 @@ test('a phone with records from before sync sends all of them once sync is switc
   const day = (await a.allEvents())[0].day;
   assert.deepEqual(await totals(b, day), await totals(a, day));
 });
+
+// ---- adding a backup file to a phone that already has records (mergeBackup) ----
+
+const oldPhone = () => openKirana({ factory: new IDBFactory(), keyRange: IDBKeyRange, name: 'old', now }); // no sync, as before v0.6
+const fileOf = async (k) => JSON.parse(JSON.stringify(await k.exportAll()));
+
+test('a backup file is added to a phone with its own records; both kept, sent once, never undone there', async () => {
+  const old = await oldPhone();
+  const { ids } = await playDay(old);
+  const file = await fileOf(old);
+
+  const t = await phone('T'); // the testing phone, signed in, with its own item and bill
+  const tea = await t.addItem({ code: '8901725181222', te: 'టీ', en: 'Tea', unit: 'pc', sell: rs(5), cost: rs(4), stock: 10 });
+  const own = await t.saveSale([{ item: tea.id, qty: 1 }]);
+
+  const r = await t.mergeBackup(file);
+  assert.equal(r.items, 5);
+  assert.deepEqual(r.clashes, []);
+  await t.rebuildFromEvents(true);
+  assert.equal((await t.rebuildFromEvents()).matches, true);
+
+  // the file's five items, exactly as on the old phone, plus Tea
+  const mine = await state(t);
+  for (const it of await state(old)) assert.deepEqual(mine.find((x) => x.id === it.id), it);
+  assert.equal(mine.find((x) => x.id === tea.id).stock, 9);
+  assert.equal((await t.getItem(ids.oil)).en, 'Oil 1L');
+
+  // undo still means this phone's own last bill, not an old one from the file
+  assert.equal((await t.lastSale()).uid, own.uid);
+
+  // everything from the file is sent with this phone's records; adding the file again adds nothing
+  const sent = (await t.eventsAfter(0, 100000)).events;
+  for (const e of file.events) assert.ok(sent.some((x) => x.uid === e.uid), 'sends ' + e.type);
+  assert.equal((await t.mergeBackup(file)).added, 0);
+
+  // a new phone on the same account gets the same shop
+  const n = await phone('N');
+  await send(t, n, {});
+  await n.rebuildFromEvents(true);
+  assert.deepEqual(await state(n), await state(t));
+  assert.equal(await n.lastSale(), null); // none of these bills were made on N
+});
+
+test('a barcode already used on the phone is reported, and the rule is the same on every phone', async () => {
+  const old = await oldPhone();
+  await playDay(old);
+  const file = await fileOf(old);
+  const t = await phone('T');
+  await t.addItem({ code: CODES.biscuit, te: 'పరీక్ష', en: 'Test biscuit', unit: 'pc', sell: rs(1), cost: rs(1), stock: 1 });
+  const r = await t.mergeBackup(file);
+  await t.rebuildFromEvents(true);
+  const owners = (await t.listItems(true)).filter((i) => i.codes.indexOf(CODES.biscuit) >= 0);
+  assert.equal(owners.length, 1);
+  // the item that lost the code is the one reported (or none, when the file's item won it)
+  const loser = (await t.listItems(true)).find((i) => i.id !== owners[0].id && /iscuit/.test(i.en));
+  if (r.clashes.length) assert.deepEqual(r.clashes, [{ name: 'Biscuit', code: CODES.biscuit }]);
+  else assert.equal(loser.en, 'Test biscuit');
+  const n = await phone('N');
+  await send(t, n, {});
+  await n.rebuildFromEvents(true);
+  assert.deepEqual(await state(n), await state(t));
+});
+
+test('a file that is not a backup is refused', async () => {
+  const t = await phone('T');
+  await assert.rejects(() => t.mergeBackup({ hello: 1 }), /Not a Grocery Billing backup file/);
+});

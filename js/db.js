@@ -147,8 +147,11 @@ export async function openKirana(options) {
     await req(s.items.put(item));
   }
 
-  // A sale or void from another phone is never "this phone's last bill".
+  // Records this phone sends: everything except what came from other phones (via 'sync').
+  // That includes records added from a backup file (via 'import').
   const mine = (e) => e.via !== 'sync';
+  // "This phone's last bill", for undo: only bills made here, not synced or imported ones.
+  const madeHere = (e) => !e.via;
 
   const api = {
     db: db,
@@ -335,7 +338,7 @@ export async function openKirana(options) {
         await walk(s.events.openCursor(null, 'prev'), (c) => {
           const e = c.value;
           if (e.type === 'void') voided[e.of] = true;
-          else if (e.type === 'sale' && mine(e) && !voided[e.uid]) { found = e; return false; }
+          else if (e.type === 'sale' && madeHere(e) && !voided[e.uid]) { found = e; return false; }
           return true;
         });
         return found;
@@ -352,7 +355,7 @@ export async function openKirana(options) {
         await walk(s.events.openCursor(null, 'prev'), (c) => {
           const e = c.value;
           if (e.type === 'void') voided[e.of] = true;
-          else if (e.type === 'sale' && mine(e) && !voided[e.uid]) { sale = e; return false; }
+          else if (e.type === 'sale' && madeHere(e) && !voided[e.uid]) { sale = e; return false; }
           return true;
         });
         if (!sale) return null;
@@ -496,86 +499,119 @@ export async function openKirana(options) {
     },
 
     // Add records that came from other phones (any order, repeats allowed) in one
-    // transaction, and apply them to the items. Returns { added, outOfOrder }:
+    // transaction, and apply them to the items. Returns { added, outOfOrder, clashes }:
     // outOfOrder means some record belongs before records already applied, so the
     // averages should be rebuilt in the shared order (rebuildFromEvents(true)).
     async mergeRemote(list) {
-      const incoming = list.slice().sort(byEventOrder);
-      return inTx(db, ['items', 'events'], 'readwrite', async (s) => {
-        let lastKey = '';
-        await walk(s.events.openCursor(null, 'prev'), (c) => { lastKey = eventKey(c.value); return false; });
-        let added = 0;
-        let outOfOrder = false;
-        const getItem = async (id) => (await req(s.items.get(id))) || null;
+      return merge(list, 'sync');
+    },
 
-        for (const r of incoming) {
-          if ((await req(s.events.index('uid').getKey(r.uid))) != null) continue; // already here
-          const e = Object.assign({}, r);
-          if (e.oseq == null) e.oseq = e.seq;
-          delete e.seq;
-          e.via = 'sync';
-          e.seq = await req(s.events.add(e));
-          added++;
-          const k = eventKey(e);
-          if (k < lastKey) outOfOrder = true; else lastKey = k;
-
-          if (e.type === 'item') {
-            const m = e.meta || {};
-            let it = await getItem(e.item);
-            if (it && it.meta_key && it.meta_key >= k) continue; // a newer edit is already applied
-            if (!it) it = { id: e.item, stock: 0, avg_cost: 0, codes: [] };
-            // A barcode belongs to one item. If two phones registered the same code to two
-            // different items, every phone gives it to the item with the smaller id.
-            const keep = [];
-            for (const c of (m.codes || []).map(normalizeCode)) {
-              const owner = await req(s.items.index('codes').get(c));
-              if (!owner || owner.id === it.id) { keep.push(c); continue; }
-              if (it.id < owner.id) {
-                owner.codes = owner.codes.filter((x) => x !== c);
-                owner.old_codes = (owner.old_codes || []).concat([c]);
-                await req(s.items.put(owner));
-                keep.push(c);
-              }
-            }
-            Object.assign(it, {
-              te: m.te || '', en: m.en || '', unit: m.unit || it.unit || 'pc', sell: m.sell || 0,
-              active: !!m.active, deleted: !!m.deleted, codes: keep, old_codes: m.old_codes || [],
-              meta_key: k, updated_at: e.ts,
-            });
-            if (it.pending) { delete it.pending; outOfOrder = true; } // its unit was a guess
-            await req(s.items.put(it));
-            continue;
-          }
-
-          // A stock record: apply it to the items it touches.
-          const ids = [];
-          if (e.lines) { for (const l of e.lines) if (l.item != null && ids.indexOf(l.item) < 0) ids.push(l.item); }
-          else if (e.item != null) ids.push(e.item);
-          const units = {};
-          const state = {};
-          const its = {};
-          for (const id of ids) {
-            let it = await getItem(id);
-            if (!it) {
-              // Its "item" record has not arrived yet: a hidden placeholder until it does.
-              const line = e.lines ? e.lines.find((l) => l.item === id) : null;
-              it = { id: id, codes: [], te: '', en: '', unit: (line && line.unit) || 'pc', sell: 0,
-                stock: 0, avg_cost: 0, active: false, pending: true, updated_at: e.ts };
-            }
-            its[id] = it;
-            units[id] = it.unit;
-            state[id] = { stock: it.stock, avg_cost: it.avg_cost };
-          }
-          applyEvent(state, e, units);
-          for (const id of ids) {
-            its[id].stock = state[id].stock;
-            its[id].avg_cost = state[id].avg_cost;
-            await req(s.items.put(its[id]));
-          }
-        }
-        return { added: added, outOfOrder: outOfOrder };
-      });
+    // Add a backup file's items and records to this phone's own, keeping both (unlike
+    // importAll, which only fills an empty phone). The added records count as this phone's
+    // to send, so when sync is on they go up to the shop; they never count as this phone's
+    // last bill. Records already here (same uid) are skipped, so adding a file twice adds
+    // nothing. Items the file has no "item" record for (made before sync existed) get one,
+    // named after the item, so the other phones learn about them too.
+    // Returns { added, items, clashes }; then call rebuildFromEvents(true).
+    async mergeBackup(data) {
+      if (!data || data.app !== 'kirana' || !Array.isArray(data.items) || !Array.isArray(data.events)) {
+        throw new Error('Not a Grocery Billing backup file');
+      }
+      const list = data.events.filter((e) => e && e.uid && e.type).map((e) => Object.assign({}, e));
+      const described = {};
+      for (const e of list) if (e.type === 'item') described[e.item] = true;
+      let items = 0;
+      for (const it of data.items) {
+        if (!it || !it.id || it.pending || described[it.id]) continue;
+        const ts = it.updated_at || 0;
+        list.push({ uid: 'import-' + it.id, type: 'item', item: it.id, meta: snapshot(it), ts: ts, day: localDay(ts), dev: 'import', oseq: 0 });
+        items++;
+      }
+      const r = await merge(list, 'import');
+      return { added: r.added, items: items + Object.keys(described).length, clashes: r.clashes };
     },
   };
+
+  async function merge(list, via) {
+    const incoming = list.slice().sort(byEventOrder);
+    return inTx(db, ['items', 'events'], 'readwrite', async (s) => {
+      let lastKey = '';
+      await walk(s.events.openCursor(null, 'prev'), (c) => { lastKey = eventKey(c.value); return false; });
+      let added = 0;
+      let outOfOrder = false;
+      const clashes = []; // { name, code }: a barcode this item could not have (another item has it)
+      const getItem = async (id) => (await req(s.items.get(id))) || null;
+
+      for (const r of incoming) {
+        if ((await req(s.events.index('uid').getKey(r.uid))) != null) continue; // already here
+        const e = Object.assign({}, r);
+        if (e.oseq == null) e.oseq = e.seq;
+        delete e.seq;
+        e.via = via;
+        e.seq = await req(s.events.add(e));
+        added++;
+        const k = eventKey(e);
+        if (k < lastKey) outOfOrder = true; else lastKey = k;
+
+        if (e.type === 'item') {
+          const m = e.meta || {};
+          let it = await getItem(e.item);
+          if (it && it.meta_key && it.meta_key >= k) continue; // a newer edit is already applied
+          if (!it) it = { id: e.item, stock: 0, avg_cost: 0, codes: [] };
+          // A barcode belongs to one item. If two phones registered the same code to two
+          // different items, every phone gives it to the item with the smaller id.
+          const keep = [];
+          for (const c of (m.codes || []).map(normalizeCode)) {
+            const owner = await req(s.items.index('codes').get(c));
+            if (!owner || owner.id === it.id) { keep.push(c); continue; }
+            if (it.id < owner.id) {
+              owner.codes = owner.codes.filter((x) => x !== c);
+              owner.old_codes = (owner.old_codes || []).concat([c]);
+              await req(s.items.put(owner));
+              keep.push(c);
+            } else {
+              clashes.push({ name: m.en || m.te || '', code: c });
+            }
+          }
+          Object.assign(it, {
+            te: m.te || '', en: m.en || '', unit: m.unit || it.unit || 'pc', sell: m.sell || 0,
+            active: !!m.active, deleted: !!m.deleted, codes: keep, old_codes: m.old_codes || [],
+            meta_key: k, updated_at: e.ts,
+          });
+          if (it.pending) { delete it.pending; outOfOrder = true; } // its unit was a guess
+          await req(s.items.put(it));
+          continue;
+        }
+
+        // A stock record: apply it to the items it touches.
+        const ids = [];
+        if (e.lines) { for (const l of e.lines) if (l.item != null && ids.indexOf(l.item) < 0) ids.push(l.item); }
+        else if (e.item != null) ids.push(e.item);
+        const units = {};
+        const state = {};
+        const its = {};
+        for (const id of ids) {
+          let it = await getItem(id);
+          if (!it) {
+            // Its "item" record has not arrived yet: a hidden placeholder until it does.
+            const line = e.lines ? e.lines.find((l) => l.item === id) : null;
+            it = { id: id, codes: [], te: '', en: '', unit: (line && line.unit) || 'pc', sell: 0,
+              stock: 0, avg_cost: 0, active: false, pending: true, updated_at: e.ts };
+          }
+          its[id] = it;
+          units[id] = it.unit;
+          state[id] = { stock: it.stock, avg_cost: it.avg_cost };
+        }
+        applyEvent(state, e, units);
+        for (const id of ids) {
+          its[id].stock = state[id].stock;
+          its[id].avg_cost = state[id].avg_cost;
+          await req(s.items.put(its[id]));
+        }
+      }
+      return { added: added, outOfOrder: outOfOrder, clashes: clashes };
+    });
+  }
+
   return api;
 }

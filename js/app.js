@@ -17,7 +17,7 @@ import {
 import { Scanner, beep, unlockAudio } from './scanner.js';
 import { driveEnabled, preloadGoogle, getToken, uploadBackup, latestBackup, downloadBackup } from './drive.js';
 
-export const VERSION = '0.7.2';
+export const VERSION = '0.8.0';
 const SHORT_VERSION = 'v' + VERSION.split('.').slice(0, 2).join('.');
 
 const params = new URLSearchParams(location.search);
@@ -934,6 +934,9 @@ function updateSyncBanner() {
 // ---- undo, backup, restore, storage protection (Today screen) ----
 
 let undoArmedUntil = 0;
+// What the last "add a backup file" did, shown under its button until the app is closed.
+let mergeNote = { text: '', red: false };
+
 async function renderTodayExtras(s, alive) {
   const last = await K.lastSale();
   const undoBtn = h('button', { type: 'button', class: 'danger', 'data-testid': 'undo', disabled: !last }, bi('undo'));
@@ -1008,6 +1011,41 @@ async function renderTodayExtras(s, alive) {
       } }, 'Restore from Google Drive'));
     }
     sect.appendChild(h('label', { class: 'stack' }, h('span', { text: 'Restore from a backup file (only on an empty app)' }), file));
+    sect.appendChild(msg);
+  } else {
+    // Add another phone's backup file to this one, keeping both. When sync is on, the
+    // added items and bills then go up to the shop like this phone's own.
+    const file = h('input', { type: 'file', accept: '.txt,.json,text/plain,application/json', 'data-testid': 'merge-file' });
+    const msg = h('div', { 'data-testid': 'merge-msg', class: mergeNote.red ? 'err' : '', text: mergeNote.text });
+    file.addEventListener('change', async () => {
+      const f = file.files && file.files[0];
+      if (!f) return;
+      msg.textContent = 'Adding…';
+      msg.className = '';
+      try {
+        const r = await K.mergeBackup(JSON.parse(await f.text()));
+        await K.rebuildFromEvents(true);
+        await loadItems();
+        let text = 'Added ' + r.added + ' records (' + r.items + ' items) from ' + f.name + '.';
+        if (!r.added) text = 'Nothing new: everything in ' + f.name + ' is already here.';
+        if (r.clashes.length) {
+          text += ' These barcodes already belonged to another item, so these items lost them: '
+            + r.clashes.map((c) => c.name + ' ' + c.code).join(', ') + '. Delete the duplicate in Items, then add the barcode again.';
+        }
+        mergeNote = { text: text, red: r.clashes.length > 0 };
+        toast(r.added ? 'Backup file added' : 'Nothing new in that file');
+        syncSoon(0);
+        renderToday();
+      } catch (e) {
+        msg.textContent = 'Could not add the file: ' + e.message;
+        msg.className = 'err';
+      }
+    });
+    sect.appendChild(h('label', { class: 'stack' },
+      h('span', { text: signedInEmail()
+        ? 'Add a backup file from another phone: its items and bills join this shop, for every phone'
+        : 'Add a backup file from another phone: its items and bills join this phone\'s' }),
+      file));
     sect.appendChild(msg);
   }
   if (alive && !alive()) return; // a newer draw of Today has taken over

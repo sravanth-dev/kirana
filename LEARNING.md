@@ -35,7 +35,7 @@ Run the unit tests with `node --test` and the browser tests with `npx playwright
 
 ## 2. db.js: the database
 
-**What it does.** Opens IndexedDB database `kirana` with two stores. `events` is an append-only log (opening, sale, purchase, void) and the source of truth; `items` is a cache of each product's current state. Functions: `findByCode`, `addItem`, `updateItem`, `addCode`, `listItems`, `saveSale`, `addPurchase`, `lastSale`, `undoLastSale`, `eventsForDay`, `exportAll`, `importAll`, `rebuildFromEvents`.
+**What it does.** Opens IndexedDB database `kirana` with two stores. `events` is an append-only log (opening, sale, purchase, void) and the source of truth; `items` is a cache of each product's current state. Functions: `findByCode`, `addItem`, `updateItem`, `addCode`, `listItems`, `saveSale`, `addPurchase`, `lastSale`, `undoLastSale`, `eventsForDay`, `exportAll`, `importAll` (restore into an empty phone), `mergeBackup` (add a backup file to a phone that has records, keeping both), `rebuildFromEvents`.
 
 **Under the hood.** A 50-line promise wrapper: `req()` turns a request into a promise, `txDone()` resolves when a transaction commits, and `inTx()` runs a function inside one transaction and rolls it all back if anything throws. `items` has a multiEntry unique index on `codes`, so an item with two barcodes is filed under both, and a code can never belong to two items. `events` uses an autoIncrement `seq` for order and a unique `uid` for identity across phones. A sale reads each item, computes the lines with the item's current price and cost (frozen into the line), updates stock and appends the event, all in one read-write transaction.
 
@@ -45,6 +45,7 @@ Run the unit tests with `node --test` and the browser tests with `npx playwright
 - The classic trap: a transaction commits itself when nothing is queued for it. Awaiting a `fetch`, a timer or user input inside `inTx` makes it commit early, and the next request throws `TransactionInactiveError`. Only await IndexedDB requests inside.
 - Restore keeps each event's `seq`; new events must continue after the highest one (a test checks seq 17 after restoring 16).
 - `updateItem` deliberately ignores `stock` and `avg_cost`; changing them there would make the cache disagree with the log.
+- `mergeBackup` marks the records it adds `via: 'import'`. They count as this phone's to send (`mine`: anything not `via: 'sync'`), but not as bills made here (`madeHere`: no `via` at all), so Undo never reaches an old bill from the file. Items from before sync have no "item" record; it writes one named `import-<item id>`, so adding the file twice, or on two phones, gives the same record.
 
 **Questions.**
 1. If the phone dies halfway through saving a 5-line bill, what is in the database afterwards?
