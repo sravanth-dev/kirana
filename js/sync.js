@@ -149,8 +149,10 @@ function cursorKey(k) {
   return k + '.' + (a && a.uid ? a.uid : '');
 }
 const DENIED = 'Firebase refused this account. The rules in Firebase need updating (see HANDOFF.md).';
+// Firebase's own words and the step that failed, so a screenshot of the phone says what went wrong.
+const why = (step, msg) => ' [' + step + ': ' + String(msg || 'no reason given').slice(0, 200) + ']';
 
-async function firestore(method, url, body) {
+async function firestore(method, url, body, step) {
   const t = await getIdToken();
   const r = await fetch(url, {
     method: method,
@@ -159,9 +161,10 @@ async function firestore(method, url, body) {
   });
   const j = await r.json().catch(() => ({}));
   if (r.status === 401) idToken = null;
-  if (r.status === 403) throw new SyncError(DENIED, 'denied');
+  const msg = (j.error && j.error.message) || '';
+  if (r.status === 403) throw new SyncError(DENIED + why(step, msg), 'denied');
   if (r.status === 404 && method === 'GET') return null;
-  if (!r.ok) throw new Error((j.error && j.error.message) || ('Firebase error ' + r.status));
+  if (!r.ok) throw new Error('Firebase error ' + r.status + why(step, msg));
   return j;
 }
 
@@ -196,15 +199,16 @@ async function upload(K) {
       currentDocument: { exists: false },
       updateTransforms: [{ fieldPath: 'at', setToServerValue: 'REQUEST_TIME' }],
     }));
-    const r = await firestore('POST', DOCS() + ':batchWrite', { writes: writes });
+    const r = await firestore('POST', DOCS() + ':batchWrite', { writes: writes }, 'upload');
     const st = r.status || [];
     for (let i = 0; i < page.events.length; i++) {
       const code = (st[i] && st[i].code) || 0;
       // 0 saved; 6 or 9: already there (sent before, but the answer was lost)
       if (code === 0 || code === 6 || code === 9) continue;
       if (i > 0) localStorage.setItem(UP, String(page.events[i - 1].seq));
-      if (code === 7) throw new SyncError(DENIED, 'denied');
-      throw new Error((st[i] && st[i].message) || ('Upload failed (' + code + ')'));
+      const msg = (st[i] && st[i].message) || '';
+      if (code === 7) throw new SyncError(DENIED + why('upload ' + page.events[i].type, msg), 'denied');
+      throw new Error('Upload failed (' + code + ')' + why('upload ' + page.events[i].type, msg));
     }
     up = page.last;
     localStorage.setItem(UP, String(up));
@@ -225,7 +229,7 @@ async function download(K) {
       limit: PAGE,
     };
     if (cur) q.startAt = { values: [{ timestampValue: cur.at }, { referenceValue: cur.name }], before: false };
-    const rows = await firestore('POST', DOCS() + '/' + base + ':runQuery', { structuredQuery: q });
+    const rows = await firestore('POST', DOCS() + '/' + base + ':runQuery', { structuredQuery: q }, 'download');
     const docs = (rows || []).filter((row) => row.document).map((row) => row.document);
     if (!docs.length) return out;
     const r = await K.mergeRemote(docs.map((d) => JSON.parse(d.fields.j.stringValue)));
