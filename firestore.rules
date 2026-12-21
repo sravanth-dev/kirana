@@ -1,43 +1,31 @@
 // Cloud Firestore security rules for Grocery Billing sync (see HANDOFF.md, "Sync between phones").
-// Paste this into Firebase console → Firestore Database → Rules, change OWNER_EMAIL to the
-// owner's Google address (lower case), and Publish. The owner's address is not kept in this
-// public repo; it lives only in your Firebase project.
+// Paste this into Firebase console → Firestore Database → Rules, as it is, and Publish.
+// Nothing in it needs changing: there is no email address to fill in.
 //
-// What the rules enforce, on Google's side, whatever the app does:
-// - Only the owner and the people in config/members can read or add anything.
-// - Records ("events") can only be added, never changed or deleted: the shared log is
-//   append-only, like the one on each phone.
-// - Only the owner can change who is in config/members.
+// One Google account is one shop. Each account's records live at
+// shops/{that account's Firebase id}/events/{record uid}. What the rules enforce, on
+// Google's side, whatever the app does:
+// - A signed-in account can read and add only its own shop's records. Every phone signed
+//   in with that account shares them; any other account sees nothing.
+// - Records can only be added, never changed or deleted: the shared log is append-only,
+//   like the one on each phone.
+// - Everything else in the database is closed.
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    function signedIn() {
-      return request.auth != null && request.auth.token.email_verified == true;
-    }
-    function owner() {
-      return signedIn() && request.auth.token.email == 'OWNER_EMAIL';
-    }
-    function member() {
-      return owner() || (signedIn()
-        && exists(/databases/$(database)/documents/config/members)
-        && request.auth.token.email in get(/databases/$(database)/documents/config/members).data.emails);
+    function mine(shop) {
+      return request.auth != null && request.auth.uid == shop;
     }
 
-    match /events/{uid} {
-      allow get, list: if member();
-      allow create: if member()
+    match /shops/{shop}/events/{uid} {
+      allow get, list: if mine(shop);
+      allow create: if mine(shop)
         && request.resource.data.uid == uid
         && request.resource.data.at == request.time
         && request.resource.data.j is string
         && request.resource.data.j.size() < 500000;
       allow update, delete: if false;
-    }
-
-    match /config/members {
-      allow get: if member();
-      allow create, update: if owner() && request.resource.data.emails is list;
-      allow delete: if false;
     }
   }
 }

@@ -157,7 +157,7 @@ The page fills `height: 100%`, not `100vh`. On Android Chrome, `100vh` is the he
 
 ## 7. sync.js: several phones, one shop
 
-**What it does.** It copies every record a phone makes (bills, purchases, undos, item changes) to a shared Firestore collection, and copies the other phones' records back. Each phone keeps its own full database and works offline. Sync only adds records to both sides; it never changes or deletes any.
+**What it does.** It copies every record a phone makes (bills, purchases, undos, item changes) to the signed-in Google account's Firestore collection, and copies back the records of the other phones signed in with that same account. Each phone keeps its own full database and works offline. Sync only adds records to both sides; it never changes or deletes any.
 
 **Under the hood.**
 - **Sign-in.** Google's "Sign in with Google" button returns an ID token. Firebase Auth's REST call `accounts:signInWithIdp` turns it into a Firebase session with a refresh token, kept in localStorage, so the phone stays signed in.
@@ -165,7 +165,7 @@ The page fills `height: 100%`, not `100vh`. On Android Chrome, `100vh` is the he
 - **Download.** `runQuery` fetches the records after a cursor on the server's arrival time `at` (plus the document name, because a whole batch arrives at the same instant). `db.mergeRemote` adds the records and applies them to the items, all in one IndexedDB transaction.
 - **Item changes.** Names, prices, barcodes, hidden and deleted now travel as `item` records, so the log holds everything another phone needs.
 - **Order.** `eventKey` (time, phone id, that phone's own number) gives every phone the same order, so replaying gives the same stock and averages everywhere.
-- **Rules.** `firestore.rules` lets only listed people in, and makes the shared log append-only on Google's side.
+- **One account, one shop.** Records live at `shops/{account}/events/{uid}`, where `{account}` is the Firebase id of the signed-in Google account. `firestore.rules` lets an account read and add only under its own id (`request.auth.uid == shop`), and makes the log append-only on Google's side. The upload and download cursors in localStorage are kept per account.
 - **Tests never touch the shop.** `js/config.js` holds the shop's real IDs. `tests/fixtures.js` gives every browser test an empty config and blocks Google's addresses; the Drive and sync specs then route in fake Google and Firebase servers.
 
 **ECE analogy.** Two shift registers clocked by different clocks, feeding one FIFO. Each register keeps its own copy. The FIFO only ever appends. The timestamp plus a fixed tiebreak is the arbiter, so every reader sees the same sequence.

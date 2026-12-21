@@ -12,12 +12,12 @@ import {
 import { openKirana } from './db.js';
 import {
   syncEnabled, deviceId, status as syncStatus, onSyncStatus, signedInEmail, renderSignInButton, signOut,
-  syncNow, startAutoSync, syncSoon, getMembers, setMembers,
+  syncNow, startAutoSync, syncSoon,
 } from './sync.js';
 import { Scanner, beep, unlockAudio } from './scanner.js';
 import { driveEnabled, preloadGoogle, getToken, uploadBackup, latestBackup, downloadBackup } from './drive.js';
 
-export const VERSION = '0.6.1';
+export const VERSION = '0.7.0';
 const SHORT_VERSION = 'v' + VERSION.split('.').slice(0, 2).join('.');
 
 const params = new URLSearchParams(location.search);
@@ -835,7 +835,7 @@ function renderBillList(s, events) {
   s.appendChild(wrap);
 }
 
-// ---- sync between phones (Today screen, banner, people) ----
+// ---- sync between phones (Today screen, banner) ----
 
 function syncTimeText(ts) {
   if (!ts) return 'never';
@@ -850,7 +850,7 @@ function renderSyncSection(s) {
   if (!signedInEmail()) {
     const msg = h('div', { 'data-testid': 'sync-msg' });
     const slot = h('div', { class: 'gsi', 'data-testid': 'sync-signin' });
-    sect.appendChild(h('div', { text: 'Sign in with a Google account the shop owner has added. Once per phone.' }));
+    sect.appendChild(h('div', { text: 'Sign in once on each phone, with the same Google account on every phone of this shop.' }));
     sect.appendChild(slot);
     sect.appendChild(msg);
     renderSignInButton(slot, (e) => {
@@ -872,7 +872,6 @@ function renderSyncSection(s) {
       : 'Last sync: ' + syncTimeText(st.last) }));
   sect.appendChild(h('div', { 'data-testid': 'sync-waiting', class: st.waiting ? 'red' : '', text: 'Waiting to send: ' + st.waiting }));
   sect.appendChild(h('button', { type: 'button', class: 'primary', 'data-testid': 'sync-now', onclick: () => syncNow(K).then(onSynced) }, 'Sync now'));
-  sect.appendChild(h('button', { type: 'button', 'data-testid': 'sync-people', onclick: openPeople }, 'People who can use this shop'));
   sect.appendChild(h('button', { type: 'button', 'data-testid': 'sync-signout', onclick: () => { signOut(); renderToday(); } }, 'Sign out of sync on this phone'));
   s.appendChild(sect);
 }
@@ -922,49 +921,6 @@ function updateSyncBanner() {
   else if (st.waiting && st.last && Date.now() - st.last > 3600000) text = 'Not synced for over an hour: tap to check';
   b.textContent = text;
   b.hidden = !text;
-}
-
-function openPeople() {
-  const list = h('ul', { class: 'people', 'data-testid': 'people-list' });
-  const input = h('input', { type: 'email', inputmode: 'email', autocomplete: 'off', placeholder: 'name@gmail.com', 'data-testid': 'people-email' });
-  const msg = h('div', { 'data-testid': 'people-msg' });
-  let emails = [];
-  const draw = () => {
-    clear(list);
-    if (!emails.length) list.appendChild(h('li', { class: 'empty', text: 'Only the owner so far.' }));
-    for (const e of emails) {
-      list.appendChild(h('li', { class: 'person', 'data-testid': 'person' }, h('span', { text: e }),
-        h('button', { type: 'button', class: 'danger', 'data-testid': 'person-remove', onclick: () => save(emails.filter((x) => x !== e)) }, 'Remove')));
-    }
-  };
-  const save = async (next) => {
-    msg.textContent = 'Saving…';
-    msg.className = '';
-    try {
-      emails = await setMembers(next);
-      msg.textContent = 'Saved';
-      draw();
-    } catch (e) {
-      msg.textContent = e.message;
-      msg.className = 'err';
-    }
-  };
-  const add = () => {
-    const v = input.value.trim().toLowerCase();
-    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v)) { msg.textContent = 'Type a Google email address'; msg.className = 'err'; return; }
-    input.value = '';
-    save(emails.concat([v]));
-  };
-  openSheet('people', h('div', { class: 'form', 'data-testid': 'people' },
-    h('div', { class: 'big', text: 'People who can use this shop' }),
-    h('div', { class: 'muted', text: 'The owner can always use it. Add the Google account of each person who bills or stocks; they sign in once on their phone. Only the owner can change this list.' }),
-    list,
-    h('label', { class: 'stack' }, h('span', { text: 'Google email to add' }), input),
-    h('button', { type: 'button', class: 'primary', 'data-testid': 'people-add', onclick: add }, 'Add'),
-    msg,
-    h('button', { type: 'button', onclick: closeSheet }, 'Close')));
-  msg.textContent = 'Loading…';
-  getMembers().then((e) => { emails = e; msg.textContent = ''; draw(); }, (e) => { msg.textContent = e.message; msg.className = 'err'; });
 }
 
 // ---- undo, backup, restore, storage protection (Today screen) ----

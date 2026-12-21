@@ -5,6 +5,16 @@
 - Code sheet to print: https://sravanth-dev.github.io/kirana/code-sheet.pdf (also `code-sheet.pdf` in the repo)
 - Repo: https://github.com/sravanth-dev/kirana (public, Pages from `main`, root folder)
 
+## Version 0.7: one Google account is one shop
+
+Sync no longer has an owner email or a People list. Every phone signed in with the **same Google account** shares the same items, bills and stock. A different Google account gets its own separate, empty shop. Each account's records sit in Firebase under `shops/<account id>/events`, and the rules (`firestore.rules`) let an account read and add only its own records. There is nothing in them to fill in.
+
+**One step in Firebase, once:** Firebase console → project `grocery-billing-c66d0` → **Firestore Database → Rules** → replace everything with the contents of `firestore.rules` → **Publish**. Until then every phone shows "Firebase refused this account".
+
+**On the phones:** sign in on each phone with the same Google account. The phone that already holds the shop's records should sync first; the others then fill up with everything. A phone that signed in before keeps its sign-in.
+
+**Careful:** don't sign one phone into two different accounts one after the other. Its records from the first shop would also go up to the second.
+
 ## Version 0.6: sync between phones, and the name Grocery Billing
 
 The app is now called **Grocery Billing**: in the browser tab, on the installed app's icon (a white G), and in backup file names. Its web address is still `/kirana/`, and its database keeps the name `kirana` inside the phone, so nothing already saved is lost.
@@ -19,7 +29,7 @@ Done in version 0.6.1: `js/config.js` now holds the Firebase project `grocery-bi
 
 1. Open https://console.firebase.google.com/ → **Create a project** → name it `grocery-billing` → Google Analytics can be off → Create.
 2. **Build → Authentication → Get started → Sign-in method → Google → Enable**. Pick your email as the support email → Save. Then **Settings → Authorized domains → Add domain** → `sravanth-dev.github.io`.
-3. **Build → Firestore Database → Create database** → location **asia-south1 (Mumbai)** → **Start in production mode** → Create. Open its **Rules** tab, replace everything with the contents of `firestore.rules` from the repo, change `OWNER_EMAIL` to your Google address in lower case, and **Publish**.
+3. **Build → Firestore Database → Create database** → location **asia-south1 (Mumbai)** → **Start in production mode** → Create. Open its **Rules** tab, replace everything with the contents of `firestore.rules` from the repo, and **Publish** (since version 0.7 there is nothing to change in it).
 4. **Project settings** (gear icon) → **General → Your apps → Web** (the `</>` icon) → nickname `Grocery Billing` → no Hosting → Register app. From the code it shows, copy `apiKey` and `projectId`.
 5. Open https://console.cloud.google.com/apis/credentials with the same project selected at the top. Under **OAuth 2.0 Client IDs**, open **Web client (auto created by Google Service)**. Under **Authorized JavaScript origins**, add `https://sravanth-dev.github.io` and `http://localhost:8080`, then Save. Copy its **Client ID**.
 6. Optional, for Google Drive backup with the same client: **APIs & Services → Library → Google Drive API → Enable**. Then **Google Auth Platform → Data access → Add or remove scopes**, tick `.../auth/drive.file`, Save. If **Audience** says Testing, press **Publish app**.
@@ -27,9 +37,10 @@ Done in version 0.6.1: `js/config.js` now holds the Firebase project `grocery-bi
 
 ### Then, on the phones
 
-1. **The phone that already has the shop's records goes first.** Open the app, tap the red "Sync is off on this phone" banner, and sign in with the owner's Google account. Its records, including every item registered so far, go up to Firebase.
-2. On Today, open **People who can use this shop** and add the Google address of each person who bills (for example your parents' Gmail). Only the owner can change this list.
-3. On each other phone, open the app, tap the banner, and sign in with that person's Google account. An empty phone fills itself with all the items and bills. A phone that already had its own records adds them to the shared ones; nothing is thrown away.
+(Changed in version 0.7: every phone signs in with the same Google account; see above.)
+
+1. **The phone that already has the shop's records goes first.** Open the app, tap the red "Sync is off on this phone" banner, and sign in with the shop's Google account. Its records, including every item registered so far, go up to Firebase.
+2. On each other phone, open the app, tap the banner, and sign in with the same Google account. An empty phone fills itself with all the items and bills. A phone that already had its own records adds them to the shared ones; nothing is thrown away.
 
 ### How it behaves
 
@@ -40,9 +51,9 @@ Done in version 0.6.1: `js/config.js` now holds the Firebase project `grocery-bi
 - **The same new barcode registered on two phones** as two different items: every phone gives the barcode to the same one of them. The other keeps its name and history but no barcode. Look in Items for the duplicate and delete it.
 - **Stock and averages** are worked out from the shared records in one fixed order (time, then phone), so every phone ends up with the same numbers. When records from another phone arrive late, the phone recalculates averages between customers, never in the middle of a bill.
 - **Backups:** on a day the phone has synced, the red backup banner stays away, because the records are already off the phone. A weekly BACKUP NOW (file or Drive) is still a good second copy.
-- **Removing someone:** delete their address from People. Their phone stops syncing and keeps only what it already had.
+- **Taking a phone out:** on that phone, Today → **Sign out of sync on this phone**. It keeps only what it already had. To shut out a lost phone, change the Google account's password, which ends its sign-in.
 - **Cost:** a shop's volume fits well inside Firebase's free daily limits (50,000 reads and 20,000 writes a day). Each bill is one write, and each phone reads it once.
-- **Tested here** against a fake Google sign-in and a fake Firebase that follow the same rules: two phones sharing bills, stock and price changes; a helper blocked from changing People; a stranger refused; an offline phone catching up. The real Firebase can only be tried once your project exists. Do a test on two phones before the shop relies on it.
+- **Tested here** against a fake Google sign-in and a fake Firebase that follow the same rules: phones on one account sharing bills, stock and price changes; another account kept in its own shop; an offline phone catching up. The real Firebase can only be tried once your project exists. Do a test on two phones before the shop relies on it.
 
 ## Version 0.5: each bill on Today
 

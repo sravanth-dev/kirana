@@ -1,20 +1,19 @@
 // Sync between phones, against a fake Google sign-in and a fake Firebase (Auth and
-// Firestore REST) that apply the same rules as firestore.rules: members only, owner
-// edits the people list, records can only be added, never changed.
+// Firestore REST) that apply the same rules as firestore.rules: one Google account is one
+// shop, an account reads and adds only its own shop's records, never changes one.
 import { test, expect, shopOff } from './fixtures.js';
 import { openApp, register, tab, scan, save, itemRow, keys, CODES } from './helpers.js';
 
 test.use({ serviceWorkers: 'block' });
 
-const OWNER = 'owner@example.com';
+const OWNER = 'shop@example.com';
 const CORS = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'authorization, content-type', 'access-control-allow-methods': 'GET, POST, PATCH, OPTIONS' };
 
 function fakeFirebase() {
   const docs = new Map(); // name -> { name, fields }
-  let members = null;
   let ms = Date.UTC(2026, 11, 18, 4, 0, 0);
   const at = () => new Date(++ms).toISOString().replace('Z', '000Z'); // like Firestore: microseconds
-  return { docs, getMembers: () => members, setMembers: (m) => { members = m; }, at };
+  return { docs, at };
 }
 
 async function wire(ctx, fb, email) {
@@ -51,47 +50,34 @@ async function wire(ctx, fb, email) {
     const req = route.request();
     if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
     const who = (req.headers().authorization || '').replace(/^Bearer id-/, '');
-    const isOwner = who === OWNER;
-    const isMember = isOwner || (fb.getMembers() || []).indexOf(who) >= 0;
+    const mine = '/documents/shops/u-' + who; // this account's shop (its Firebase id is u-<email>)
     const denied = () => json(route, { error: { code: 403, message: 'Missing or insufficient permissions.' } }, 403);
     const url = new URL(req.url());
     const path = decodeURIComponent(url.pathname);
     if (path.endsWith('/documents:batchWrite')) {
-      if (!isMember) return denied();
       const t = fb.at();
       const status = JSON.parse(req.postData()).writes.map((w) => {
-        if (fb.docs.has(w.update.name)) return { code: 6, message: 'already exists' };
+        const name = w.update.name;
+        if (name.indexOf(mine + '/events/') < 0) return { code: 7, message: 'Missing or insufficient permissions.' };
+        if (fb.docs.has(name)) return { code: 6, message: 'already exists' };
         const fields = Object.assign({}, w.update.fields, { at: { timestampValue: t } });
-        if (fields.uid.stringValue !== w.update.name.split('/').pop()) return { code: 7, message: 'uid must match' };
-        fb.docs.set(w.update.name, { name: w.update.name, fields });
+        if (fields.uid.stringValue !== name.split('/').pop()) return { code: 7, message: 'uid must match' };
+        fb.docs.set(name, { name, fields });
         return {};
       });
       return json(route, { writeResults: status.map(() => ({})), status });
     }
-    if (path.endsWith('/documents:runQuery')) {
-      if (!isMember) return denied();
+    if (path.endsWith(':runQuery')) {
+      if (!path.endsWith(mine + ':runQuery')) return denied();
       const q = JSON.parse(req.postData()).structuredQuery;
-      let list = Array.from(fb.docs.values()).sort((a, b) => (a.fields.at.timestampValue + a.name < b.fields.at.timestampValue + b.name ? -1 : 1));
+      let list = Array.from(fb.docs.values()).filter((d) => d.name.indexOf(mine + '/events/') >= 0)
+        .sort((a, b) => (a.fields.at.timestampValue + a.name < b.fields.at.timestampValue + b.name ? -1 : 1));
       if (q.startAt) {
         const [a, n] = q.startAt.values;
         list = list.filter((d) => d.fields.at.timestampValue > a.timestampValue || (d.fields.at.timestampValue === a.timestampValue && d.name > n.referenceValue));
       }
       list = list.slice(0, q.limit);
       return json(route, list.length ? list.map((d) => ({ document: d, readTime: 'x' })) : [{ readTime: 'x' }]);
-    }
-    if (path.endsWith('/config/members')) {
-      if (req.method() === 'GET') {
-        if (!isMember) return denied();
-        const m = fb.getMembers();
-        if (!m) return json(route, { error: { code: 404, message: 'not found' } }, 404);
-        return json(route, { fields: { emails: { arrayValue: m.length ? { values: m.map((x) => ({ stringValue: x })) } : {} } } });
-      }
-      if (req.method() === 'PATCH') {
-        if (!isOwner) return denied();
-        const v = JSON.parse(req.postData()).fields.emails.arrayValue.values || [];
-        fb.setMembers(v.map((x) => x.stringValue));
-        return json(route, {});
-      }
     }
     return json(route, { error: { message: 'unexpected ' + req.method() + ' ' + path } }, 400);
   });
@@ -106,19 +92,19 @@ async function phone(browser, testInfo, fb, email) {
   return { ctx, page };
 }
 const syncNow = (page) => page.evaluate(() => window.__syncNow());
-async function signIn(page, email, stranger) {
+async function signIn(page, email) {
   await expect(page.getByTestId('sync-banner')).toHaveText('Sync is off on this phone: tap to sign in');
   await page.getByTestId('sync-banner').click();
   await page.getByTestId('gsi-button').click();
   await expect(page.getByTestId('sync-who')).toHaveText('Signed in as ' + email);
-  if (!stranger) await expect(page.getByTestId('sync-banner')).toBeHidden();
+  await expect(page.getByTestId('sync-banner')).toBeHidden();
 }
 
-test('two phones share bills, stock and item changes; only the shop\'s people can sync', async ({ browser }, testInfo) => {
+test('phones on the same Google account share bills, stock and item changes; another account has its own shop', async ({ browser }, testInfo) => {
   test.setTimeout(120000);
   const fb = fakeFirebase();
 
-  // Owner's phone: sign in, register, sell
+  // Phone A: sign in, register, sell
   const A = await phone(browser, testInfo, fb, OWNER);
   const a = A.page;
   await signIn(a, OWNER);
@@ -132,28 +118,19 @@ test('two phones share bills, stock and item changes; only the shop\'s people ca
   await expect(a.getByTestId('sync-state')).toHaveText(/^Last sync: today \d\d:\d\d$/);
   await expect(a.getByTestId('backup-banner')).toBeHidden(); // synced today counts as the backup
 
-  // The owner adds a helper
-  await a.getByTestId('sync-people').click();
-  await expect(a.getByTestId('people-msg')).toHaveText('');
-  await a.getByTestId('people-email').fill('Helper@Example.com');
-  await a.getByTestId('people-add').click();
-  await expect(a.getByTestId('people-msg')).toHaveText('Saved');
-  await expect(a.getByTestId('person')).toHaveText(['helper@example.comRemove']);
-  await a.locator('#panel').getByText('Close').click();
-
-  // Helper's new phone: sign in, gets everything
-  const B = await phone(browser, testInfo, fb, 'helper@example.com');
+  // Phone B, new, same Google account: gets everything
+  const B = await phone(browser, testInfo, fb, OWNER);
   const b = B.page;
-  await signIn(b, 'helper@example.com');
+  await signIn(b, OWNER);
   await syncNow(b);
   await tab(b, 'items');
   expect(await itemRow(b, 'Biscuit')).toEqual({ stock: '23 pc', stockRed: false, sell: '₹10', avg: '₹8.50' });
   await tab(b, 'today');
   await expect(b.getByTestId('t-bills')).toHaveText('1');
   await expect(b.getByTestId('t-sales')).toHaveText('₹10.00');
-  await expect(b.getByTestId('undo')).toBeDisabled(); // the owner's bill is not B's to undo
+  await expect(b.getByTestId('undo')).toBeDisabled(); // phone A's bill is not B's to undo
 
-  // Helper sells two; owner changes the price; both sync
+  // B sells two; A changes the price; both sync
   await tab(b, 'bill');
   await scan(b, CODES.biscuit);
   await scan(b, CODES.biscuit);
@@ -175,23 +152,18 @@ test('two phones share bills, stock and item changes; only the shop\'s people ca
   await expect(a.getByTestId('bill-row')).toHaveCount(2);
   for (const p of [a, b]) expect((await p.evaluate(() => window.rebuildFromEvents())).matches).toBe(true);
 
-  // The helper cannot change the people list
-  await tab(b, 'today');
-  await b.getByTestId('sync-people').click();
-  await expect(b.getByTestId('person')).toHaveText(['helper@example.comRemove']);
-  await b.getByTestId('people-email').fill('friend@example.com');
-  await b.getByTestId('people-add').click();
-  await expect(b.getByTestId('people-msg')).toHaveText('Only the shop owner can change this list');
-  expect(fb.getMembers()).toEqual(['helper@example.com']);
-
-  // A stranger signs in: told they are not allowed, and nothing is shared
-  const C = await phone(browser, testInfo, fb, 'stranger@example.com');
+  // Phone C, another Google account: syncs fine, but into its own empty shop
+  const C = await phone(browser, testInfo, fb, 'other@example.com');
   const c = C.page;
-  await signIn(c, 'stranger@example.com', true);
+  await signIn(c, 'other@example.com');
   await syncNow(c);
-  await expect(c.getByTestId('sync-state')).toHaveText('stranger@example.com is not allowed in this shop. Ask the owner to add it.');
-  await expect(c.getByTestId('sync-banner')).toHaveText('This Google account may not sync: tap for details');
+  await tab(c, 'today');
+  await expect(c.getByTestId('sync-state')).toHaveText(/^Last sync: today \d\d:\d\d$/);
   await expect(c.getByTestId('t-bills')).toHaveText('0');
+  await tab(c, 'items');
+  await expect(c.locator('[data-testid="item-row"]')).toHaveCount(0);
+  const names = Array.from(fb.docs.keys());
+  expect(names.every((n) => n.indexOf('/documents/shops/u-' + OWNER + '/events/') > 0)).toBe(true);
 
   for (const p of [A, B, C]) await p.ctx.close();
 });

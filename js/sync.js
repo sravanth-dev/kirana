@@ -2,10 +2,12 @@
 // no server of our own.
 //
 // Each phone still works on its own database, offline or not. Every record a phone
-// makes (a bill, a purchase, an undo, an item change) is a document in Firestore's
-// "events" collection, named by the record's uid. Firestore's rules (firestore.rules)
-// let only the shop's people read them and only ever add new ones, so the shared log is
-// append-only just like the one on each phone. Syncing is:
+// makes (a bill, a purchase, an undo, an item change) is a document in Firestore at
+// shops/{account}/events/{record uid}, where {account} is the signed-in Google account's
+// Firebase id. So one Google account is one shop: every phone signed in with the same
+// account shares the same records, and another account sees none of them. Firestore's
+// rules (firestore.rules) let an account read and add only its own records, and never
+// change one, so the shared log is append-only just like the one on each phone. Syncing is:
 //   1. upload: this phone's records it has not sent yet (a cursor on local seq);
 //   2. download: every record added after the last one fetched (a cursor on the
 //      server's arrival time "at"), merged into the phone's database by db.mergeRemote.
@@ -135,6 +137,19 @@ export function signOut() {
 const DOCS = () => 'https://firestore.googleapis.com/v1/projects/' + FB.projectId + '/databases/(default)/documents';
 const NAME = (path) => 'projects/' + FB.projectId + '/databases/(default)/documents/' + path;
 
+// The signed-in account's shop, and the upload/download cursors for it (kept per account,
+// so signing in with another account starts that shop's cursors from the beginning).
+function shop() {
+  const a = savedAuth();
+  if (!a || !a.uid) throw new SyncError('Not signed in', 'signed-out');
+  return 'shops/' + a.uid;
+}
+function cursorKey(k) {
+  const a = savedAuth();
+  return k + '.' + (a && a.uid ? a.uid : '');
+}
+const DENIED = 'Firebase refused this account. The rules in Firebase need updating (see HANDOFF.md).';
+
 async function firestore(method, url, body) {
   const t = await getIdToken();
   const r = await fetch(url, {
@@ -144,7 +159,7 @@ async function firestore(method, url, body) {
   });
   const j = await r.json().catch(() => ({}));
   if (r.status === 401) idToken = null;
-  if (r.status === 403) throw new SyncError(status.email + ' is not allowed in this shop. Ask the owner to add it.', 'denied');
+  if (r.status === 403) throw new SyncError(DENIED, 'denied');
   if (r.status === 404 && method === 'GET') return null;
   if (!r.ok) throw new Error((j.error && j.error.message) || ('Firebase error ' + r.status));
   return j;
@@ -167,15 +182,17 @@ function encode(e) {
 }
 
 async function upload(K) {
-  let up = Number(localStorage.getItem(LS.up) || 0);
+  const UP = cursorKey(LS.up);
+  const base = shop();
+  let up = Number(localStorage.getItem(UP) || 0);
   for (;;) {
     const page = await K.eventsAfter(up, PAGE);
     if (!page.events.length) {
-      if (page.last > up) localStorage.setItem(LS.up, String(page.last));
+      if (page.last > up) localStorage.setItem(UP, String(page.last));
       return;
     }
     const writes = page.events.map((e) => ({
-      update: { name: NAME('events/' + e.uid), fields: encode(e) },
+      update: { name: NAME(base + '/events/' + e.uid), fields: encode(e) },
       currentDocument: { exists: false },
       updateTransforms: [{ fieldPath: 'at', setToServerValue: 'REQUEST_TIME' }],
     }));
@@ -185,19 +202,21 @@ async function upload(K) {
       const code = (st[i] && st[i].code) || 0;
       // 0 saved; 6 or 9: already there (sent before, but the answer was lost)
       if (code === 0 || code === 6 || code === 9) continue;
-      if (i > 0) localStorage.setItem(LS.up, String(page.events[i - 1].seq));
-      if (code === 7) throw new SyncError(status.email + ' is not allowed in this shop. Ask the owner to add it.', 'denied');
+      if (i > 0) localStorage.setItem(UP, String(page.events[i - 1].seq));
+      if (code === 7) throw new SyncError(DENIED, 'denied');
       throw new Error((st[i] && st[i].message) || ('Upload failed (' + code + ')'));
     }
     up = page.last;
-    localStorage.setItem(LS.up, String(up));
+    localStorage.setItem(UP, String(up));
     if (page.events.length < PAGE) return;
   }
 }
 
 async function download(K) {
+  const DOWN = cursorKey(LS.down);
+  const base = shop();
   let cur = null;
-  try { cur = JSON.parse(localStorage.getItem(LS.down) || 'null'); } catch (e) { cur = null; }
+  try { cur = JSON.parse(localStorage.getItem(DOWN) || 'null'); } catch (e) { cur = null; }
   const out = { added: 0, outOfOrder: false };
   for (;;) {
     const q = {
@@ -206,7 +225,7 @@ async function download(K) {
       limit: PAGE,
     };
     if (cur) q.startAt = { values: [{ timestampValue: cur.at }, { referenceValue: cur.name }], before: false };
-    const rows = await firestore('POST', DOCS() + ':runQuery', { structuredQuery: q });
+    const rows = await firestore('POST', DOCS() + '/' + base + ':runQuery', { structuredQuery: q });
     const docs = (rows || []).filter((row) => row.document).map((row) => row.document);
     if (!docs.length) return out;
     const r = await K.mergeRemote(docs.map((d) => JSON.parse(d.fields.j.stringValue)));
@@ -214,13 +233,13 @@ async function download(K) {
     if (r.outOfOrder) out.outOfOrder = true;
     const last = docs[docs.length - 1];
     cur = { at: last.fields.at.timestampValue, name: last.name };
-    localStorage.setItem(LS.down, JSON.stringify(cur));
+    localStorage.setItem(DOWN, JSON.stringify(cur));
     if (docs.length < PAGE) return out;
   }
 }
 
 async function countWaiting(K) {
-  const page = await K.eventsAfter(Number(localStorage.getItem(LS.up) || 0), 1000);
+  const page = await K.eventsAfter(Number(localStorage.getItem(cursorKey(LS.up)) || 0), 1000);
   return page.events.length;
 }
 
@@ -295,29 +314,4 @@ export function syncSoon(delay) {
   soonTimer = setTimeout(() => {
     syncNow(ctx.K).then((r) => { if (r && ctx.onResult) ctx.onResult(r); });
   }, delay == null ? 1500 : delay);
-}
-
-// ---- the shop's people (Firestore document config/members; only the owner may change it) ----
-
-export async function getMembers() {
-  const d = await firestore('GET', DOCS() + '/config/members');
-  const vals = d && d.fields && d.fields.emails && d.fields.emails.arrayValue && d.fields.emails.arrayValue.values;
-  return (vals || []).map((v) => v.stringValue);
-}
-
-export async function setMembers(emails) {
-  const clean = [];
-  for (const e of emails) {
-    const x = String(e || '').trim().toLowerCase();
-    if (x && clean.indexOf(x) < 0) clean.push(x);
-  }
-  try {
-    await firestore('PATCH', DOCS() + '/config/members?updateMask.fieldPaths=emails', {
-      fields: { emails: { arrayValue: clean.length ? { values: clean.map((x) => ({ stringValue: x })) } : {} } },
-    });
-  } catch (e) {
-    if (e.kind === 'denied') throw new Error('Only the shop owner can change this list');
-    throw e;
-  }
-  return clean;
 }
